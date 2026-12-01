@@ -20,6 +20,11 @@ const logActivity = require("../utils/logActivity");
 */
 
 const BCRYPT_SALT_ROUNDS = 12;
+// Used to reduce timing differences when a student ID does not exist.
+const dummyStudentPasswordHashPromise = bcrypt.hash(
+  crypto.randomBytes(32).toString("hex"),
+  BCRYPT_SALT_ROUNDS,
+);
 
 const STUDENT_TOKEN_EXPIRES_IN = process.env.STUDENT_JWT_EXPIRES_IN || "7d";
 
@@ -46,7 +51,7 @@ const isStrongPassword = (password) => {
   if (
     typeof password !== "string" ||
     password.length < 8 ||
-    password.length > 128
+    Buffer.byteLength(password, "utf8") > 72
   ) {
     return false;
   }
@@ -130,22 +135,27 @@ const generatePasswordChangeToken = (credential) => {
  * Username = Student ID.
  */
 exports.loginStudent = asyncHandler(async (req, res) => {
-  const username = String(req.body.username || "")
-    .trim()
-    .toUpperCase();
+  const { username: rawUsername, password } = req.body || {};
 
-  const password = String(req.body.password || "");
-
-  /*
-    |--------------------------------------------------------------------------
-    | Basic Validation
-    |--------------------------------------------------------------------------
-    */
-
-  if (!username || !password) {
+  if (typeof rawUsername !== "string" || typeof password !== "string") {
     return res.status(400).json({
       success: false,
-      message: "Student ID and password are required.",
+      message: "Student ID and password must be valid text values.",
+    });
+  }
+
+  const username = rawUsername.trim().toUpperCase();
+
+  if (
+    !username ||
+    !password ||
+    username.length > 64 ||
+    password.length > 128 ||
+    Buffer.byteLength(password, "utf8") > 72
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid Student ID or password format.",
     });
   }
 
@@ -164,56 +174,27 @@ exports.loginStudent = asyncHandler(async (req, res) => {
   });
 
   /*
-    |--------------------------------------------------------------------------
-    | Generic Authentication Error
-    |--------------------------------------------------------------------------
-    */
+|--------------------------------------------------------------------------
+| Verify Password and Account Status
+|--------------------------------------------------------------------------
+*/
 
-  if (!credential) {
-    return res.status(401).json({
-      success: false,
-      message: "Invalid Student ID or password.",
-    });
-  }
+  // Use the real password hash when the credential exists.
+  // Otherwise, use a dummy hash to reduce timing differences.
+  const passwordHash =
+    credential?.passwordHash || (await dummyStudentPasswordHashPromise);
 
-  /*
-    |--------------------------------------------------------------------------
-    | Check Credential Status
-    |--------------------------------------------------------------------------
-    */
+  const passwordMatches = await bcrypt.compare(password, passwordHash);
 
-  if (!credential.isActive) {
-    return res.status(401).json({
-      success: false,
-      message: "This student account is inactive.",
-    });
-  }
-
-  /*
-    |--------------------------------------------------------------------------
-    | Check Student Status
-    |--------------------------------------------------------------------------
-    */
-
-  if (!credential.student || !credential.student.isActive) {
-    return res.status(401).json({
-      success: false,
-      message: "This student account is inactive.",
-    });
-  }
-
-  /*
-    |--------------------------------------------------------------------------
-    | Verify Password
-    |--------------------------------------------------------------------------
-    */
-
-  const passwordMatches = await bcrypt.compare(
-    password,
-    credential.passwordHash,
-  );
-
-  if (!passwordMatches) {
+  // Return the same error for unknown IDs, incorrect passwords,
+  // inactive credentials, and inactive students.
+  if (
+    !credential ||
+    !credential.isActive ||
+    !credential.student ||
+    !credential.student.isActive ||
+    !passwordMatches
+  ) {
     return res.status(401).json({
       success: false,
       message: "Invalid Student ID or password.",
@@ -462,6 +443,13 @@ exports.changeStudentPassword = asyncHandler(async (req, res) => {
     |--------------------------------------------------------------------------
     */
 
+  if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid request body.",
+    });
+  }
+
   const { currentPassword, newPassword, confirmPassword } = req.body;
 
   /*
@@ -488,7 +476,7 @@ exports.changeStudentPassword = asyncHandler(async (req, res) => {
     return res.status(400).json({
       success: false,
       message:
-        "Password must be 8-128 characters long and contain at least one uppercase letter, one lowercase letter, one number, and one special character.",
+        "Password must be at least 8 characters long, no more than 72 UTF-8 bytes, and contain at least one uppercase letter, one lowercase letter, one number, and one special character.",
     });
   }
 
@@ -651,13 +639,44 @@ exports.changeStudentPassword = asyncHandler(async (req, res) => {
 */
 
 exports.createStudentCredential = asyncHandler(async (req, res) => {
-  const studentId = req.params.studentId || req.body.studentId;
+  const requestBody = req.body || {};
 
-  const password = req.body.password;
+  if (typeof requestBody !== "object" || Array.isArray(requestBody)) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid request body.",
+    });
+  }
 
-  const normalizedStudentId = String(studentId || "")
-    .trim()
-    .toUpperCase();
+  const studentId = req.params.studentId || requestBody.studentId;
+  const password = requestBody.password;
+
+  if (studentId !== undefined && typeof studentId !== "string") {
+    return res.status(400).json({
+      success: false,
+      message: "Student ID must be a valid text value.",
+    });
+  }
+
+  if (
+    password !== undefined &&
+    password !== null &&
+    typeof password !== "string"
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Password must be a valid text value.",
+    });
+  }
+
+  const normalizedStudentId = (studentId || "").trim().toUpperCase();
+
+  if (normalizedStudentId.length > 64) {
+    return res.status(400).json({
+      success: false,
+      message: "Student ID is too long.",
+    });
+  }
 
   /*
     |--------------------------------------------------------------------------
@@ -721,14 +740,14 @@ exports.createStudentCredential = asyncHandler(async (req, res) => {
 
   let temporaryPassword;
 
-  if (password !== undefined && password !== null && String(password).trim()) {
-    temporaryPassword = String(password);
+  if (password !== undefined && password !== null && password.trim()) {
+    temporaryPassword = password;
 
     if (!isStrongPassword(temporaryPassword)) {
       return res.status(400).json({
         success: false,
         message:
-          "Password must be 8-128 characters long and contain at least one uppercase letter, one lowercase letter, one number, and one special character.",
+          "Password must be at least 8 characters long, no more than 72 UTF-8 bytes, and contain at least one uppercase letter, one lowercase letter, one number, and one special character.",
       });
     }
   } else {
@@ -749,24 +768,36 @@ exports.createStudentCredential = asyncHandler(async (req, res) => {
     |--------------------------------------------------------------------------
     */
 
-  const credential = await StudentCredential.create({
-    student: student._id,
+  let credential;
 
-    username: student.studentId.toUpperCase(),
+  try {
+    credential = await StudentCredential.create({
+      student: student._id,
 
-    passwordHash,
+      username: student.studentId.toUpperCase(),
 
-    mustChangePassword: true,
+      passwordHash,
 
-    tokenVersion: 0,
+      mustChangePassword: true,
 
-    isActive: true,
+      tokenVersion: 0,
 
-    createdBy: req.admin._id,
+      isActive: true,
 
-    updatedBy: req.admin._id,
-  });
+      createdBy: req.admin._id,
 
+      updatedBy: req.admin._id,
+    });
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        message: "A login account already exists for this student.",
+      });
+    }
+
+    throw error;
+  }
   /*
     |--------------------------------------------------------------------------
     | Audit Log
@@ -834,13 +865,44 @@ exports.createStudentCredential = asyncHandler(async (req, res) => {
  * This is an ADMIN operation.
  */
 exports.resetStudentPassword = asyncHandler(async (req, res) => {
-  const studentId = req.params.studentId || req.body.studentId;
+  const requestBody = req.body || {};
 
-  const password = req.body.password;
+  if (typeof requestBody !== "object" || Array.isArray(requestBody)) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid request body.",
+    });
+  }
 
-  const normalizedStudentId = String(studentId || "")
-    .trim()
-    .toUpperCase();
+  const studentId = req.params.studentId || requestBody.studentId;
+  const password = requestBody.password;
+
+  if (studentId !== undefined && typeof studentId !== "string") {
+    return res.status(400).json({
+      success: false,
+      message: "Student ID must be a valid text value.",
+    });
+  }
+
+  if (
+    password !== undefined &&
+    password !== null &&
+    typeof password !== "string"
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Password must be a valid text value.",
+    });
+  }
+
+  const normalizedStudentId = (studentId || "").trim().toUpperCase();
+
+  if (normalizedStudentId.length > 64) {
+    return res.status(400).json({
+      success: false,
+      message: "Student ID is too long.",
+    });
+  }
 
   /*
     |--------------------------------------------------------------------------
@@ -897,14 +959,14 @@ exports.resetStudentPassword = asyncHandler(async (req, res) => {
 
   let temporaryPassword;
 
-  if (password !== undefined && password !== null && String(password).trim()) {
-    temporaryPassword = String(password);
+  if (password !== undefined && password !== null && password.trim()) {
+    temporaryPassword = password;
 
     if (!isStrongPassword(temporaryPassword)) {
       return res.status(400).json({
         success: false,
         message:
-          "Password must be 8-128 characters long and contain at least one uppercase letter, one lowercase letter, one number, and one special character.",
+          "Password must be at least 8 characters long, no more than 72 UTF-8 bytes, and contain at least one uppercase letter, one lowercase letter, one number, and one special character.",
       });
     }
   } else {

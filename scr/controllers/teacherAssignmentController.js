@@ -686,6 +686,10 @@ exports.setSubjectResultResponsibility = asyncHandler(async (req, res) => {
 
   try {
     await dbSession.withTransaction(async () => {
+      // Reset transaction state on every callback attempt.
+      responsibilityId = undefined;
+      ownerChanged = false;
+      wasCreated = false;
       // -----------------------------------------------------
       // 3. FETCH RECORDS SEQUENTIALLY INSIDE TRANSACTION
       // -----------------------------------------------------
@@ -872,9 +876,9 @@ exports.setSubjectResultResponsibility = asyncHandler(async (req, res) => {
           .select("_id status")
           .session(dbSession);
 
-        if (existingSubmission?.status === "submitted") {
+        if (["submitted", "approved"].includes(existingSubmission?.status)) {
           const error = new Error(
-            "This subject result has already been submitted. Reassignment is blocked. Use the approved result correction or reopening process instead.",
+            "This subject result has already been submitted or approved. Reassignment is blocked. Use the approved result correction or reopening process instead.",
           );
 
           error.statusCode = 409;

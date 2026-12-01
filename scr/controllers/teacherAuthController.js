@@ -1,5 +1,7 @@
 const jwt = require("jsonwebtoken");
 const asyncHandler = require("express-async-handler");
+const bcrypt = require("bcrypt");
+const crypto = require("crypto");
 
 const Teacher = require("../models/Teacher");
 const createAuditLog = require("../utils/createAuditLog");
@@ -7,6 +9,12 @@ const createAuditLog = require("../utils/createAuditLog");
 const TEACHER_TOKEN_EXPIRES_IN = process.env.TEACHER_JWT_EXPIRES_IN || "7d";
 
 const PASSWORD_CHANGE_TOKEN_EXPIRES_IN = "15m";
+
+// Used to reduce timing differences when a teacher email does not exist.
+const dummyTeacherPasswordHashPromise = bcrypt.hash(
+  crypto.randomBytes(32).toString("hex"),
+  12,
+);
 
 /*
 |--------------------------------------------------------------------------
@@ -18,7 +26,7 @@ const isStrongPassword = (password) => {
   if (
     typeof password !== "string" ||
     password.length < 8 ||
-    password.length > 128
+    Buffer.byteLength(password, "utf8") > 72
   ) {
     return false;
   }
@@ -30,7 +38,6 @@ const isStrongPassword = (password) => {
     /[^a-zA-Z0-9]/.test(password)
   );
 };
-
 /*
 |--------------------------------------------------------------------------
 | SAFE TEACHER PROFILE
@@ -91,40 +98,49 @@ const generatePasswordChangeToken = (teacher) => {
 */
 
 exports.loginTeacher = asyncHandler(async (req, res) => {
-  const email =
-    typeof req.body.email === "string"
-      ? req.body.email.trim().toLowerCase()
-      : "";
+  const requestBody = req.body || {};
 
-  const password =
-    typeof req.body.password === "string" ? req.body.password : "";
-
-  if (!email || !password) {
+  if (typeof requestBody !== "object" || Array.isArray(requestBody)) {
     return res.status(400).json({
       success: false,
-      message: "Email and password are required.",
+      message: "Invalid request body.",
+    });
+  }
+
+  const rawEmail = requestBody.email;
+  const password = requestBody.password;
+
+  if (typeof rawEmail !== "string" || typeof password !== "string") {
+    return res.status(400).json({
+      success: false,
+      message: "Email and password must be valid text values.",
+    });
+  }
+
+  const email = rawEmail.trim().toLowerCase();
+
+  if (
+    !email ||
+    !password ||
+    email.length > 254 ||
+    password.length > 128 ||
+    Buffer.byteLength(password, "utf8") > 72 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid email or password format.",
     });
   }
 
   const teacher = await Teacher.findOne({ email }).select("+password");
 
-  if (!teacher) {
-    return res.status(401).json({
-      success: false,
-      message: "Invalid email or password.",
-    });
-  }
+  // Always perform a bcrypt comparison, even if the teacher does not exist.
+  const passwordMatches = teacher
+    ? await teacher.comparePassword(password)
+    : await bcrypt.compare(password, await dummyTeacherPasswordHashPromise);
 
-  if (!teacher.isActive) {
-    return res.status(401).json({
-      success: false,
-      message: "This teacher account is inactive.",
-    });
-  }
-
-  const passwordMatches = await teacher.comparePassword(password);
-
-  if (!passwordMatches) {
+  if (!teacher || !teacher.isActive || !passwordMatches) {
     return res.status(401).json({
       success: false,
       message: "Invalid email or password.",
@@ -189,6 +205,14 @@ exports.loginTeacher = asyncHandler(async (req, res) => {
 */
 
 exports.changeTeacherPassword = asyncHandler(async (req, res) => {
+  const requestBody = req.body || {};
+
+  if (typeof requestBody !== "object" || Array.isArray(requestBody)) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid request body.",
+    });
+  }
   const authHeader = req.headers.authorization;
 
   const authToken =
@@ -273,7 +297,34 @@ exports.changeTeacherPassword = asyncHandler(async (req, res) => {
     });
   }
 
-  const { currentPassword, newPassword, confirmPassword } = req.body;
+  const { currentPassword, newPassword, confirmPassword } = requestBody;
+  if (
+    (currentPassword !== undefined && typeof currentPassword !== "string") ||
+    (newPassword !== undefined && typeof newPassword !== "string") ||
+    (confirmPassword !== undefined && typeof confirmPassword !== "string")
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Password fields must contain valid text values.",
+    });
+  }
+
+  if (currentPassword && currentPassword.length > 128) {
+    return res.status(400).json({
+      success: false,
+      message: "Current password cannot exceed 128 characters.",
+    });
+  }
+
+  if (
+    (newPassword && Buffer.byteLength(newPassword, "utf8") > 72) ||
+    (confirmPassword && Buffer.byteLength(confirmPassword, "utf8") > 72)
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "New password cannot exceed 72 UTF-8 bytes.",
+    });
+  }
 
   if (typeof newPassword !== "string" || !newPassword) {
     return res.status(400).json({
@@ -293,7 +344,7 @@ exports.changeTeacherPassword = asyncHandler(async (req, res) => {
     return res.status(400).json({
       success: false,
       message:
-        "Password must be 8-128 characters long and contain at least one uppercase letter, one lowercase letter, one number, and one special character.",
+        "Password must be at least 8 characters long, no more than 72 UTF-8 bytes, and contain at least one uppercase letter, one lowercase letter, one number, and one special character.",
     });
   }
 

@@ -112,6 +112,70 @@ describe("Student Authentication API", () => {
 
       expect(response.statusCode).toBe(409);
     });
+
+    test("Should return 409 when MongoDB reports a duplicate-key error", async () => {
+      const duplicateError = new Error("Duplicate key");
+      duplicateError.code = 11000;
+
+      const createSpy = jest
+        .spyOn(StudentCredential, "create")
+        .mockRejectedValueOnce(duplicateError);
+
+      try {
+        const response = await request(app)
+          .post(`/api/v1/students/${student.studentId}/credentials`)
+          .set("Authorization", `Bearer ${adminToken}`)
+          .send({
+            password: studentPassword,
+          });
+
+        expect(response.statusCode).toBe(409);
+        expect(response.body.success).toBe(false);
+        expect(response.body.message).toBe(
+          "A login account already exists for this student.",
+        );
+      } finally {
+        createSpy.mockRestore();
+      }
+    });
+
+    test("Should reject a non-string password when creating credentials", async () => {
+      const response = await request(app)
+        .post(`/api/v1/students/${student.studentId}/credentials`)
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send({
+          password: { invalid: true },
+        });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toBe(
+        "Password must be a valid text value.",
+      );
+
+      const credential = await StudentCredential.findOne({
+        student: student._id,
+      });
+
+      expect(credential).toBeNull();
+    });
+    test("Should reject a non-string password", async () => {
+      const response = await request(app)
+        .post(`/api/v1/students/${student.studentId}/credentials`)
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send({
+          password: { invalid: true },
+        });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.body.success).toBe(false);
+
+      const credential = await StudentCredential.findOne({
+        student: student._id,
+      });
+
+      expect(credential).toBeNull();
+    });
   });
 
   describe("POST /api/v1/student/login", () => {
@@ -127,19 +191,97 @@ describe("Student Authentication API", () => {
     });
 
     test("Should login successfully and require first password change", async () => {
-      // existing test
+      const response = await request(app).post("/api/v1/student/login").send({
+        username: student.studentId,
+        password: studentPassword,
+      });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.requiresPasswordChange).toBe(true);
+      expect(response.body.passwordChangeToken).toBeDefined();
+      expect(response.body.token).toBeUndefined();
     });
 
     test("Should reject login with incorrect password", async () => {
-      // existing test
+      const response = await request(app).post("/api/v1/student/login").send({
+        username: student.studentId,
+        password: "WrongPassword123!",
+      });
+
+      expect(response.statusCode).toBe(401);
+      expect(response.body.success).toBe(false);
     });
 
     test("Should reject login for a nonexistent student", async () => {
-      // existing test
+      const response = await request(app).post("/api/v1/student/login").send({
+        username: "2025/TCC99999",
+        password: studentPassword,
+      });
+
+      expect(response.statusCode).toBe(401);
+      expect(response.body.success).toBe(false);
+    });
+
+    test("Should reject non-string student ID", async () => {
+      const response = await request(app)
+        .post("/api/v1/student/login")
+        .send({
+          username: { value: student.studentId },
+          password: studentPassword,
+        });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.body.success).toBe(false);
+    });
+
+    test("Should reject non-string password", async () => {
+      const response = await request(app)
+        .post("/api/v1/student/login")
+        .send({
+          username: student.studentId,
+          password: { value: studentPassword },
+        });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.body.success).toBe(false);
+    });
+
+    test("Should reject excessively long student ID", async () => {
+      const response = await request(app)
+        .post("/api/v1/student/login")
+        .send({
+          username: "A".repeat(65),
+          password: studentPassword,
+        });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.body.success).toBe(false);
+    });
+
+    test("Should reject excessively long password", async () => {
+      const response = await request(app)
+        .post("/api/v1/student/login")
+        .send({
+          username: student.studentId,
+          password: "A".repeat(129),
+        });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.body.success).toBe(false);
     });
 
     test("Should reject login for an archived student", async () => {
-      // existing test
+      student.isActive = false;
+      await student.save();
+
+      const response = await request(app).post("/api/v1/student/login").send({
+        username: student.studentId,
+        password: studentPassword,
+      });
+
+      expect(response.statusCode).toBe(401);
+      expect(response.body.success).toBe(false);
     });
 
     test("Should reject reuse of a password-change token after successful password change", async () => {
@@ -264,6 +406,106 @@ describe("Student Authentication API", () => {
     });
   });
 
+  test("Should accept a strong password of exactly 72 UTF-8 bytes", async () => {
+    await StudentCredential.create({
+      student: student._id,
+      username: student.studentId,
+      passwordHash: await bcrypt.hash(studentPassword, 12),
+      mustChangePassword: true,
+      isActive: true,
+      createdBy: admin._id,
+    });
+
+    const loginResponse = await request(app)
+      .post("/api/v1/student/login")
+      .send({
+        username: student.studentId,
+        password: studentPassword,
+      });
+
+    const password = "Aa1!" + "x".repeat(68);
+
+    expect(Buffer.byteLength(password, "utf8")).toBe(72);
+
+    const response = await request(app)
+      .patch("/api/v1/student/change-password")
+      .set("Authorization", `Bearer ${loginResponse.body.passwordChangeToken}`)
+      .send({
+        newPassword: password,
+        confirmPassword: password,
+      });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body.success).toBe(true);
+  });
+
+  test("Should reject a strong password exceeding 72 ASCII bytes", async () => {
+    await StudentCredential.create({
+      student: student._id,
+      username: student.studentId,
+      passwordHash: await bcrypt.hash(studentPassword, 12),
+      mustChangePassword: true,
+      isActive: true,
+      createdBy: admin._id,
+    });
+
+    const loginResponse = await request(app)
+      .post("/api/v1/student/login")
+      .send({
+        username: student.studentId,
+        password: studentPassword,
+      });
+
+    const password = "Aa1!" + "x".repeat(69);
+
+    expect(Buffer.byteLength(password, "utf8")).toBe(73);
+
+    const response = await request(app)
+      .patch("/api/v1/student/change-password")
+      .set("Authorization", `Bearer ${loginResponse.body.passwordChangeToken}`)
+      .send({
+        newPassword: password,
+        confirmPassword: password,
+      });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.body.message).toContain("72 UTF-8 bytes");
+  });
+
+  test("Should reject a password exceeding 72 UTF-8 bytes with multibyte characters", async () => {
+    await StudentCredential.create({
+      student: student._id,
+      username: student.studentId,
+      passwordHash: await bcrypt.hash(studentPassword, 12),
+      mustChangePassword: true,
+      isActive: true,
+      createdBy: admin._id,
+    });
+
+    const loginResponse = await request(app)
+      .post("/api/v1/student/login")
+      .send({
+        username: student.studentId,
+        password: studentPassword,
+      });
+
+    const password = "Aa1!x" + "é".repeat(34);
+
+    expect(password.length).toBeLessThan(72);
+    expect(Buffer.byteLength(password, "utf8")).toBe(73);
+
+    const response = await request(app)
+      .patch("/api/v1/student/change-password")
+      .set("Authorization", `Bearer ${loginResponse.body.passwordChangeToken}`)
+      .send({
+        newPassword: password,
+        confirmPassword: password,
+      });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.body.message).toContain("72 UTF-8 bytes");
+  });
+
   test("Should invalidate an old access token after the student changes password", async () => {
     await StudentCredential.create({
       student: student._id,
@@ -369,6 +611,52 @@ describe("Student Authentication API", () => {
 
       expect(response.body.student.firstName).toBe("John");
       expect(response.body.student.lastName).toBe("Doe");
+    });
+
+    test("Should reject a student token with an invalid credential ID", async () => {
+      const malformedToken = jwt.sign(
+        {
+          id: "not-a-valid-object-id",
+          type: "student",
+          tokenVersion: 0,
+        },
+        process.env.JWT_SECRET,
+        { expiresIn: "15m" },
+      );
+
+      const response = await request(app)
+        .get("/api/v1/student/me")
+        .set("Authorization", `Bearer ${malformedToken}`);
+
+      expect(response.statusCode).toBe(401);
+      expect(response.body.success).toBe(false);
+    });
+
+    test("Should reject a password-change token when the student has already changed their password", async () => {
+      const credential = await StudentCredential.create({
+        student: student._id,
+        username: student.studentId,
+        passwordHash: await bcrypt.hash(studentPassword, 12),
+        mustChangePassword: false,
+        isActive: true,
+        createdBy: admin._id,
+      });
+
+      const passwordChangeToken = jwt.sign(
+        {
+          id: credential._id.toString(),
+          type: "student_password_change",
+          tokenVersion: credential.tokenVersion || 0,
+        },
+        process.env.JWT_SECRET,
+        { expiresIn: "15m" },
+      );
+
+      const response = await request(app)
+        .get("/api/v1/student/me")
+        .set("Authorization", `Bearer ${passwordChangeToken}`);
+
+      expect(response.statusCode).toBe(403);
     });
 
     test("Should reject access without student authentication", async () => {
@@ -624,5 +912,36 @@ describe("Student Authentication API", () => {
 
       expect(response.statusCode).toBe(401);
     });
+  });
+
+  test("Should reject an excessively long password", async () => {
+    await StudentCredential.create({
+      student: student._id,
+      username: student.studentId,
+      passwordHash: await bcrypt.hash(studentPassword, 12),
+      mustChangePassword: false,
+      isActive: true,
+      createdBy: admin._id,
+    });
+
+    const response = await request(app)
+      .patch(`/api/v1/students/${student.studentId}/reset-password`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        password: "A".repeat(129) + "a1!",
+      });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.body.success).toBe(false);
+  });
+
+  test("Should reject an invalid request body", async () => {
+    const response = await request(app)
+      .patch(`/api/v1/students/${student.studentId}/reset-password`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send([]);
+
+    expect(response.statusCode).toBe(400);
+    expect(response.body.success).toBe(false);
   });
 });

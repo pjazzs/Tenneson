@@ -1,31 +1,73 @@
 const mongoose = require("mongoose");
-
 const asyncHandler = require("express-async-handler");
 
 const AcademicSession = require("../models/AcademicSession");
+const Result = require("../models/Result");
+const SubjectResultResponsibility = require("../models/SubjectResultResponsibility");
+const SubjectResultSubmission = require("../models/SubjectResultSubmission");
 
 // ===============================
-// Helpers
+// Constants and Helpers
 // ===============================
 
 const ALLOWED_TERM_KEYS = new Set(["first", "second", "third"]);
 
-const DATE_FIELDS = ["startDate", "endDate", "closingDate", "resumptionDate"];
+const DATE_FIELDS = [
+  "startDate",
+  "endDate",
+  "closingDate",
+  "resumptionDate",
+];
+
+const isPlainObject = (value) =>
+  value !== null &&
+  typeof value === "object" &&
+  !Array.isArray(value) &&
+  (Object.getPrototypeOf(value) === Object.prototype ||
+    Object.getPrototypeOf(value) === null);
+
+const createValidationError = (message) => {
+  const error = new Error(message);
+  error.statusCode = 400;
+  return error;
+};
 
 const normalizeDate = (value, fieldName) => {
   if (value === undefined || value === null || value === "") {
     return null;
   }
 
+  if (typeof value !== "string" && !(value instanceof Date)) {
+    throw createValidationError(`${fieldName} must be a valid date.`);
+  }
+
   const date = new Date(value);
 
   if (Number.isNaN(date.getTime())) {
-    const error = new Error(`${fieldName} must be a valid date.`);
-    error.statusCode = 400;
-    throw error;
+    throw createValidationError(`${fieldName} must be a valid date.`);
   }
 
   return date;
+};
+
+const validateTermDates = (term) => {
+  const { startDate, endDate, closingDate, resumptionDate } = term;
+
+  if (startDate && endDate && startDate > endDate) {
+    throw createValidationError(
+      `Start date cannot be after end date for the ${term.key} term.`,
+    );
+  }
+
+  if (
+    closingDate &&
+    resumptionDate &&
+    resumptionDate < closingDate
+  ) {
+    throw createValidationError(
+      `Resumption date cannot be before closing date for the ${term.key} term.`,
+    );
+  }
 };
 
 const normalizeTerms = (terms) => {
@@ -34,35 +76,26 @@ const normalizeTerms = (terms) => {
   }
 
   if (!Array.isArray(terms)) {
-    const error = new Error("Terms must be an array.");
-    error.statusCode = 400;
-    throw error;
+    throw createValidationError("Terms must be an array.");
   }
 
   const seenKeys = new Set();
 
   return terms.map((term, index) => {
-    if (!term || typeof term !== "object" || Array.isArray(term)) {
-      const error = new Error(`Term at index ${index} must be an object.`);
-
-      error.statusCode = 400;
-      throw error;
+    if (!isPlainObject(term)) {
+      throw createValidationError(
+        `Term at index ${index} must be an object.`,
+      );
     }
 
     if (!ALLOWED_TERM_KEYS.has(term.key)) {
-      const error = new Error(
+      throw createValidationError(
         `Term at index ${index} has an invalid key. Expected first, second, or third.`,
       );
-
-      error.statusCode = 400;
-      throw error;
     }
 
     if (seenKeys.has(term.key)) {
-      const error = new Error(`Duplicate term key: ${term.key}.`);
-
-      error.statusCode = 400;
-      throw error;
+      throw createValidationError(`Duplicate term key: ${term.key}.`);
     }
 
     seenKeys.add(term.key);
@@ -77,12 +110,9 @@ const normalizeTerms = (terms) => {
 
     if (term.isActive !== undefined) {
       if (typeof term.isActive !== "boolean") {
-        const error = new Error(
+        throw createValidationError(
           `isActive for ${term.key} term must be true or false.`,
         );
-
-        error.statusCode = 400;
-        throw error;
       }
 
       normalizedTerm.isActive = term.isActive;
@@ -97,8 +127,44 @@ const normalizeTerms = (terms) => {
       }
     }
 
+    validateTermDates(normalizedTerm);
+
     return normalizedTerm;
   });
+};
+
+const validateRequestBody = (body) => isPlainObject(body);
+
+// ===============================
+// Check Whether a Term Is In Use
+// ===============================
+
+const isTermInUse = async (academicSessionId, term) => {
+  const filter = {
+    academicSession: academicSessionId,
+    term,
+  };
+
+  const [resultCount, responsibilityCount, submissionCount] =
+    await Promise.all([
+      Result.countDocuments(filter),
+      SubjectResultResponsibility.countDocuments(filter),
+      SubjectResultSubmission.countDocuments(filter),
+    ]);
+
+  return (
+    resultCount > 0 ||
+    responsibilityCount > 0 ||
+    submissionCount > 0
+  );
+};
+
+const findRemovedTerms = (existingTerms, newTerms) => {
+  const newTermKeys = new Set(newTerms.map((term) => term.key));
+
+  return existingTerms
+    .map((term) => term.key)
+    .filter((key) => !newTermKeys.has(key));
 };
 
 // ===============================
@@ -107,6 +173,17 @@ const normalizeTerms = (terms) => {
 
 exports.getAcademicSessions = asyncHandler(async (req, res) => {
   const { active } = req.query;
+
+  if (
+    active !== undefined &&
+    active !== "true" &&
+    active !== "false"
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "active must be true or false.",
+    });
+  }
 
   const filter = {};
 
@@ -119,9 +196,7 @@ exports.getAcademicSessions = asyncHandler(async (req, res) => {
   }
 
   const academicSessions = await AcademicSession.find(filter)
-    .sort({
-      name: -1,
-    })
+    .sort({ name: -1 })
     .lean();
 
   return res.status(200).json({
@@ -138,20 +213,12 @@ exports.getAcademicSessions = asyncHandler(async (req, res) => {
 exports.getAcademicSession = asyncHandler(async (req, res) => {
   const { id } = req.params;
 
-  // ===============================
-  // Validate Academic Session ID
-  // ===============================
-
   if (!mongoose.Types.ObjectId.isValid(id)) {
     return res.status(400).json({
       success: false,
       message: "Invalid academic session ID.",
     });
   }
-
-  // ===============================
-  // Find Academic Session
-  // ===============================
 
   const academicSession = await AcademicSession.findById(id).lean();
 
@@ -173,11 +240,14 @@ exports.getAcademicSession = asyncHandler(async (req, res) => {
 // ===============================
 
 exports.createAcademicSession = asyncHandler(async (req, res) => {
-  const { name, terms, isActive } = req.body;
+  if (!validateRequestBody(req.body)) {
+    return res.status(400).json({
+      success: false,
+      message: "Request body must be a valid object.",
+    });
+  }
 
-  // ===============================
-  // Validate Name
-  // ===============================
+  const { name, terms, isActive } = req.body;
 
   if (typeof name !== "string" || !name.trim()) {
     return res.status(400).json({
@@ -186,20 +256,12 @@ exports.createAcademicSession = asyncHandler(async (req, res) => {
     });
   }
 
-  // ===============================
-  // Validate isActive
-  // ===============================
-
   if (isActive !== undefined && typeof isActive !== "boolean") {
     return res.status(400).json({
       success: false,
       message: "isActive must be true or false.",
     });
   }
-
-  // ===============================
-  // Normalize Terms
-  // ===============================
 
   let normalizedTerms;
 
@@ -212,14 +274,12 @@ exports.createAcademicSession = asyncHandler(async (req, res) => {
     });
   }
 
-  // ===============================
-  // Create Academic Session
-  // ===============================
-
   try {
     const academicSession = await AcademicSession.create({
       name: name.trim(),
-      ...(normalizedTerms !== undefined ? { terms: normalizedTerms } : {}),
+      ...(normalizedTerms !== undefined
+        ? { terms: normalizedTerms }
+        : {}),
       ...(isActive !== undefined ? { isActive } : {}),
     });
 
@@ -229,20 +289,12 @@ exports.createAcademicSession = asyncHandler(async (req, res) => {
       academicSession,
     });
   } catch (error) {
-    // ===============================
-    // Duplicate Session
-    // ===============================
-
     if (error.code === 11000) {
       return res.status(409).json({
         success: false,
         message: "An academic session with this name already exists.",
       });
     }
-
-    // ===============================
-    // Mongoose Validation Error
-    // ===============================
 
     if (error.name === "ValidationError") {
       return res.status(400).json({
@@ -262,10 +314,6 @@ exports.createAcademicSession = asyncHandler(async (req, res) => {
 exports.updateAcademicSession = asyncHandler(async (req, res) => {
   const { id } = req.params;
 
-  // ===============================
-  // Validate Academic Session ID
-  // ===============================
-
   if (!mongoose.Types.ObjectId.isValid(id)) {
     return res.status(400).json({
       success: false,
@@ -273,9 +321,12 @@ exports.updateAcademicSession = asyncHandler(async (req, res) => {
     });
   }
 
-  // ===============================
-  // Find Academic Session
-  // ===============================
+  if (!validateRequestBody(req.body)) {
+    return res.status(400).json({
+      success: false,
+      message: "Request body must be a valid object.",
+    });
+  }
 
   const academicSession = await AcademicSession.findById(id);
 
@@ -288,9 +339,7 @@ exports.updateAcademicSession = asyncHandler(async (req, res) => {
 
   const { name, terms, isActive } = req.body;
 
-  // ===============================
-  // Validate Name
-  // ===============================
+  // Validate name.
 
   if (name !== undefined) {
     if (typeof name !== "string" || !name.trim()) {
@@ -303,9 +352,7 @@ exports.updateAcademicSession = asyncHandler(async (req, res) => {
     academicSession.name = name.trim();
   }
 
-  // ===============================
-  // Validate isActive
-  // ===============================
+  // Validate active status.
 
   if (isActive !== undefined) {
     if (typeof isActive !== "boolean") {
@@ -318,9 +365,7 @@ exports.updateAcademicSession = asyncHandler(async (req, res) => {
     academicSession.isActive = isActive;
   }
 
-  // ===============================
-  // Normalize Terms
-  // ===============================
+  // Normalize and validate terms.
 
   if (terms !== undefined) {
     let normalizedTerms;
@@ -334,12 +379,28 @@ exports.updateAcademicSession = asyncHandler(async (req, res) => {
       });
     }
 
+    // Prevent removal of terms referenced by existing records.
+
+    const removedTerms = findRemovedTerms(
+      academicSession.terms || [],
+      normalizedTerms,
+    );
+
+    for (const term of removedTerms) {
+      const inUse = await isTermInUse(academicSession._id, term);
+
+      if (inUse) {
+        return res.status(409).json({
+          success: false,
+          message: `The ${term} term cannot be removed because existing results, teacher responsibilities, or subject submissions reference it.`,
+        });
+      }
+    }
+
     academicSession.terms = normalizedTerms;
   }
 
-  // ===============================
-  // Save Changes
-  // ===============================
+  // Save changes.
 
   try {
     await academicSession.save();
@@ -350,20 +411,12 @@ exports.updateAcademicSession = asyncHandler(async (req, res) => {
       academicSession,
     });
   } catch (error) {
-    // ===============================
-    // Duplicate Session
-    // ===============================
-
     if (error.code === 11000) {
       return res.status(409).json({
         success: false,
         message: "An academic session with this name already exists.",
       });
     }
-
-    // ===============================
-    // Mongoose Validation Error
-    // ===============================
 
     if (error.name === "ValidationError") {
       return res.status(400).json({

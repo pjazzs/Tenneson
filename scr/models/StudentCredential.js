@@ -42,6 +42,11 @@ const studentCredentialSchema = new mongoose.Schema(
     tokenVersion: {
       type: Number,
       default: 0,
+      min: 0,
+      validate: {
+        validator: Number.isInteger,
+        message: "Token version must be an integer.",
+      },
     },
 
     lastLoginAt: {

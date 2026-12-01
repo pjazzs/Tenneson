@@ -1,4 +1,8 @@
 const express = require("express");
+const {
+  authLimiter,
+  passwordChangeLimiter,
+} = require("../middleware/rateLimiter");
 
 const {
   loginStudent,
@@ -33,7 +37,7 @@ const router = express.Router();
 | POST /student/login
 |
 */
-router.post("/student/login", loginStudent);
+router.post("/student/login", authLimiter, loginStudent);
 
 /*
 |--------------------------------------------------------------------------
@@ -58,7 +62,11 @@ router.post("/student/login", loginStudent);
 | PATCH /student/change-password
 |
 */
-router.patch("/student/change-password", changeStudentPassword);
+router.patch(
+  "/student/change-password",
+  passwordChangeLimiter,
+  changeStudentPassword,
+);
 
 /*
 |--------------------------------------------------------------------------

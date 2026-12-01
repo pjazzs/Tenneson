@@ -145,6 +145,66 @@ describe("TEACHER MANAGEMENT API", () => {
       expect(response.statusCode).toBe(409);
     });
 
+    test("rejects an invalid request body", async () => {
+      const response = await request(app)
+        .post("/api/v1/teachers")
+        .set(auth())
+        .send([]);
+
+      expect(response.statusCode).toBe(400);
+      expect(response.body.success).toBe(false);
+    });
+
+    test("rejects an invalid email address", async () => {
+      const response = await request(app)
+        .post("/api/v1/teachers")
+        .set(auth())
+        .send({
+          fullName: "Invalid Email Teacher",
+          email: "not-an-email",
+        });
+
+      expect(response.statusCode).toBe(400);
+    });
+
+    test("rejects a non-string employee ID", async () => {
+      const response = await request(app)
+        .post("/api/v1/teachers")
+        .set(auth())
+        .send({
+          fullName: "Invalid Employee ID",
+          email: "invalid.employee@test.com",
+          employeeId: 12345,
+        });
+
+      expect(response.statusCode).toBe(400);
+    });
+
+    test("rejects a non-string phone number", async () => {
+      const response = await request(app)
+        .post("/api/v1/teachers")
+        .set(auth())
+        .send({
+          fullName: "Invalid Phone Teacher",
+          email: "invalid.phone@test.com",
+          phone: 123456789,
+        });
+
+      expect(response.statusCode).toBe(400);
+    });
+
+    test("rejects a full name exceeding 120 characters", async () => {
+      const response = await request(app)
+        .post("/api/v1/teachers")
+        .set(auth())
+        .send({
+          fullName: "A".repeat(121),
+          email: "long.name@test.com",
+        });
+
+      expect(response.statusCode).toBe(400);
+    });
+
     test("does not allow unauthenticated creation", async () => {
       const response = await request(app).post("/api/v1/teachers").send({
         fullName: "Unauthenticated Teacher",
@@ -284,6 +344,53 @@ describe("TEACHER MANAGEMENT API", () => {
 
       expect(response.statusCode).toBe(400);
     });
+
+    test("rejects an invalid page number", async () => {
+      const response = await request(app)
+        .get("/api/v1/teachers?page=abc")
+        .set(auth());
+
+      expect(response.statusCode).toBe(400);
+    });
+
+    test("rejects a negative page number", async () => {
+      const response = await request(app)
+        .get("/api/v1/teachers?page=-1")
+        .set(auth());
+
+      expect(response.statusCode).toBe(400);
+    });
+
+    test("rejects an invalid page limit", async () => {
+      const response = await request(app)
+        .get("/api/v1/teachers?limit=abc")
+        .set(auth());
+
+      expect(response.statusCode).toBe(400);
+    });
+
+    test("rejects a search string exceeding 100 characters", async () => {
+      const search = "a".repeat(101);
+
+      const response = await request(app)
+        .get(`/api/v1/teachers?search=${search}`)
+        .set(auth());
+
+      expect(response.statusCode).toBe(400);
+    });
+
+    test("treats regex special characters as literal search text", async () => {
+      await createTeacher({
+        fullName: "John Teacher",
+      });
+
+      const response = await request(app)
+        .get("/api/v1/teachers?search=.*")
+        .set(auth());
+
+      expect(response.statusCode).toBe(200);
+      expect(response.body.teachers).toHaveLength(0);
+    });
   });
 
   /*
@@ -304,6 +411,10 @@ describe("TEACHER MANAGEMENT API", () => {
       expect(response.body.teacher.email).toBe("john.teacher@test.com");
 
       expect(response.body.teacher.password).toBeUndefined();
+      expect(response.body.teacher.tokenVersion).toBeUndefined();
+      expect(response.body.teacher.__v).toBeUndefined();
+      expect(response.body.teacher.mustChangePassword).toBe(true);
+      expect(response.body.teacher.isActive).toBe(true);
     });
 
     test("returns 404 for a nonexistent teacher", async () => {
@@ -382,6 +493,83 @@ describe("TEACHER MANAGEMENT API", () => {
       expect(response.statusCode).toBe(409);
     });
 
+    test("rejects an invalid request body", async () => {
+      const teacher = await createTeacher();
+
+      const response = await request(app)
+        .patch(`/api/v1/teachers/${teacher._id}`)
+        .set(auth())
+        .send([]);
+
+      expect(response.statusCode).toBe(400);
+      expect(response.body.success).toBe(false);
+    });
+
+    test("rejects an invalid email address", async () => {
+      const teacher = await createTeacher();
+
+      const response = await request(app)
+        .patch(`/api/v1/teachers/${teacher._id}`)
+        .set(auth())
+        .send({
+          email: "not-an-email",
+        });
+
+      expect(response.statusCode).toBe(400);
+    });
+
+    test("rejects a full name exceeding 120 characters", async () => {
+      const teacher = await createTeacher();
+
+      const response = await request(app)
+        .patch(`/api/v1/teachers/${teacher._id}`)
+        .set(auth())
+        .send({
+          fullName: "A".repeat(121),
+        });
+
+      expect(response.statusCode).toBe(400);
+    });
+
+    test("rejects an employee ID exceeding 50 characters", async () => {
+      const teacher = await createTeacher();
+
+      const response = await request(app)
+        .patch(`/api/v1/teachers/${teacher._id}`)
+        .set(auth())
+        .send({
+          employeeId: "A".repeat(51),
+        });
+
+      expect(response.statusCode).toBe(400);
+    });
+
+    test("rejects a non-string employee ID", async () => {
+      const teacher = await createTeacher();
+
+      const response = await request(app)
+        .patch(`/api/v1/teachers/${teacher._id}`)
+        .set(auth())
+        .send({
+          employeeId: 12345,
+        });
+
+      expect(response.statusCode).toBe(400);
+    });
+
+    test("rejects a non-string phone number", async () => {
+      const teacher = await createTeacher();
+
+      const response = await request(app)
+        .patch(`/api/v1/teachers/${teacher._id}`)
+        .set(auth())
+        .send({
+          phone: 123456789,
+        });
+
+      expect(response.statusCode).toBe(400);
+    });
+
     test("does not allow password or status changes through profile update", async () => {
       const teacher = await createTeacher();
 
@@ -445,7 +633,6 @@ describe("TEACHER MANAGEMENT API", () => {
 
       expect(response.statusCode).toBe(200);
       expect(response.body.teacher.isActive).toBe(false);
-      expect(response.body.teacher.tokenVersion).toBe(1);
 
       const savedTeacher = await Teacher.findById(teacher._id);
 
@@ -453,7 +640,7 @@ describe("TEACHER MANAGEMENT API", () => {
       expect(savedTeacher.tokenVersion).toBe(1);
     });
 
-    test("reactivates a teacher", async () => {
+    test("reactivates a teacher and increments token version", async () => {
       const teacher = await createTeacher({
         isActive: false,
         tokenVersion: 1,
@@ -468,7 +655,11 @@ describe("TEACHER MANAGEMENT API", () => {
 
       expect(response.statusCode).toBe(200);
       expect(response.body.teacher.isActive).toBe(true);
-      expect(response.body.teacher.tokenVersion).toBe(2);
+
+      const savedTeacher = await Teacher.findById(teacher._id);
+
+      expect(savedTeacher.isActive).toBe(true);
+      expect(savedTeacher.tokenVersion).toBe(2);
     });
 
     test("rejects a non-boolean status value", async () => {
@@ -482,6 +673,60 @@ describe("TEACHER MANAGEMENT API", () => {
         });
 
       expect(response.statusCode).toBe(400);
+    });
+
+    test("rejects an invalid teacher ID", async () => {
+      const response = await request(app)
+        .patch("/api/v1/teachers/invalid-id/status")
+        .set(auth())
+        .send({
+          isActive: false,
+        });
+
+      expect(response.statusCode).toBe(400);
+    });
+
+    test("returns 404 for a nonexistent teacher", async () => {
+      const response = await request(app)
+        .patch("/api/v1/teachers/68c123456789abcdef123456/status")
+        .set(auth())
+        .send({
+          isActive: false,
+        });
+
+      expect(response.statusCode).toBe(404);
+    });
+
+    test("rejects an invalid request body", async () => {
+      const teacher = await createTeacher();
+
+      const response = await request(app)
+        .patch(`/api/v1/teachers/${teacher._id}/status`)
+        .set(auth())
+        .send([]);
+
+      expect(response.statusCode).toBe(400);
+    });
+
+    test("does not increment token version when status is unchanged", async () => {
+      const teacher = await createTeacher({
+        isActive: true,
+        tokenVersion: 3,
+      });
+
+      const response = await request(app)
+        .patch(`/api/v1/teachers/${teacher._id}/status`)
+        .set(auth())
+        .send({
+          isActive: true,
+        });
+
+      expect(response.statusCode).toBe(200);
+      expect(response.body.teacher.isActive).toBe(true);
+
+      const savedTeacher = await Teacher.findById(teacher._id);
+
+      expect(savedTeacher.tokenVersion).toBe(3);
     });
   });
 
@@ -532,5 +777,57 @@ describe("TEACHER MANAGEMENT API", () => {
 
       expect(response.statusCode).toBe(400);
     });
+  });
+
+  test("rejects an invalid teacher ID", async () => {
+    const response = await request(app)
+      .patch("/api/v1/teachers/invalid-id/reset-password")
+      .set(auth())
+      .send({});
+
+    expect(response.statusCode).toBe(400);
+  });
+
+  test("returns 404 for a nonexistent teacher", async () => {
+    const response = await request(app)
+      .patch("/api/v1/teachers/68c123456789abcdef123456/reset-password")
+      .set(auth())
+      .send({});
+
+    expect(response.statusCode).toBe(404);
+  });
+
+  test("rejects an invalid request body", async () => {
+    const teacher = await createTeacher();
+
+    const response = await request(app)
+      .patch(`/api/v1/teachers/${teacher._id}/reset-password`)
+      .set(auth())
+      .send([]);
+
+    expect(response.statusCode).toBe(400);
+  });
+
+  test("does not store the temporary password as plaintext", async () => {
+    const teacher = await createTeacher();
+
+    const response = await request(app)
+      .patch(`/api/v1/teachers/${teacher._id}/reset-password`)
+      .set(auth())
+      .send({});
+
+    const savedTeacher = await Teacher.findById(teacher._id).select(
+      "+password",
+    );
+
+    expect(response.statusCode).toBe(200);
+
+    expect(response.body.credentials.temporaryPassword).toEqual(
+      expect.any(String),
+    );
+
+    expect(savedTeacher.password).not.toBe(
+      response.body.credentials.temporaryPassword,
+    );
   });
 });

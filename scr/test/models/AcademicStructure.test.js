@@ -78,6 +78,26 @@ describe("Academic Structure Models", () => {
         await expect(department.validate()).resolves.toBeUndefined();
       }
     });
+    test("rejects a valid department name with the wrong code", async () => {
+      const department = new Department({
+        name: "Arts",
+        code: "COM",
+      });
+
+      await expect(department.validate()).rejects.toThrow(
+        "The code for Arts must be ART.",
+      );
+    });
+
+    test("accepts department names and codes regardless of input code casing", async () => {
+      const department = new Department({
+        name: "Arts",
+        code: "art",
+      });
+
+      await expect(department.validate()).resolves.toBeUndefined();
+      expect(department.code).toBe("ART");
+    });
 
     test("rejects an unsupported department", async () => {
       const department = new Department({

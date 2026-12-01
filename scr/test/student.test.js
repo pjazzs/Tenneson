@@ -53,6 +53,41 @@ describe("Student API", () => {
     expect(response.body.student.studentId).toBeDefined();
   });
 
+  test("Should reject duplicate names with different capitalization and the same date of birth", async () => {
+    const firstResponse = await request(app)
+      .post("/api/v1/students")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        firstName: "John",
+        lastName: "Doe",
+        gender: "Male",
+        dateOfBirth: "2012-05-10",
+        admissionYear: 2025,
+        currentClass: "JSS1",
+        session: "2025/2026",
+        parentPhone: "08012345678",
+      });
+
+    expect(firstResponse.statusCode).toBe(201);
+
+    const secondResponse = await request(app)
+      .post("/api/v1/students")
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        firstName: "john",
+        lastName: "doe",
+        gender: "Male",
+        dateOfBirth: "2012-05-10",
+        admissionYear: 2025,
+        currentClass: "JSS1",
+        session: "2025/2026",
+        parentPhone: "08012345678",
+      });
+
+    expect(secondResponse.statusCode).toBe(409);
+    expect(secondResponse.body.success).toBe(false);
+  });
+
   test("Should get a single student", async () => {
     const createResponse = await request(app)
       .post("/api/v1/students")

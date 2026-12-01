@@ -74,67 +74,23 @@ function AdminManagement() {
 
   const permissionGroups = {
     Students: [
-      {
-        key: "students.view",
-        label: "View Students",
-      },
-
-      {
-        key: "students.create",
-        label: "Create Student",
-      },
-
-      {
-        key: "students.update",
-        label: "Update Student",
-      },
-
-      {
-        key: "students.delete",
-        label: "Delete Student",
-      },
-
-      {
-        key: "students.export",
-        label: "Export Students",
-      },
-
-      {
-        key: "students.photo",
-        label: "Upload Student Photo",
-      },
-
-      {
-        key: "students.import",
-        label: "Import Students",
-      },
+      { key: "students.view", label: "View Students" },
+      { key: "students.create", label: "Create Student" },
+      { key: "students.update", label: "Update Student" },
+      { key: "students.delete", label: "Delete Student" },
+      { key: "students.export", label: "Export Students" },
+      { key: "students.photo", label: "Upload Student Photo" },
+      { key: "students.import", label: "Import Students" },
+      { key: "students.restore", label: "Restore Archived Students" },
     ],
 
     Results: [
-      {
-        key: "results.create",
-        label: "Create Results",
-      },
-      {
-        key: "results.view",
-        label: "View Results",
-      },
-      {
-        key: "results.update",
-        label: "Update Results / Request Corrections",
-      },
-      {
-        key: "results.submit",
-        label: "Submit Results",
-      },
-      {
-        key: "results.approve",
-        label: "Approve / Reject Results",
-      },
-      {
-        key: "results.publish",
-        label: "Publish Results",
-      },
+      { key: "results.create", label: "Create Results" },
+      { key: "results.view", label: "View Results" },
+      { key: "results.update", label: "Update Results / Request Corrections" },
+      { key: "results.submit", label: "Submit Results" },
+      { key: "results.approve", label: "Approve / Reject Results" },
+      { key: "results.publish", label: "Publish Results" },
       {
         key: "results.documents.manage",
         label: "Manage Official Result Stamp & Signature",
@@ -142,49 +98,54 @@ function AdminManagement() {
     ],
 
     Promotions: [
-      {
-        key: "promotion.apply",
-        label: "Apply Student Promotion",
-      },
+      { key: "promotion.view", label: "View Promotions" },
+      { key: "promotion.apply", label: "Apply Student Promotion" },
     ],
 
     AcademicSessions: [
-      {
-        key: "academic-sessions.view",
-        label: "View Academic Sessions",
-      },
+      { key: "academic-sessions.view", label: "View Academic Sessions" },
+      { key: "academic-sessions.create", label: "Create Academic Session" },
+      { key: "academic-sessions.update", label: "Update Academic Session" },
+    ],
 
-      {
-        key: "academic-sessions.create",
-        label: "Create Academic Session",
-      },
+    Subjects: [{ key: "subjects.view", label: "View Subjects" }],
 
+    ClassSubjectAllocations: [
       {
-        key: "academic-sessions.update",
-        label: "Update Academic Session",
+        key: "class-subject-allocations.view",
+        label: "View Class Subject Allocations",
+      },
+      {
+        key: "class-subject-allocations.create",
+        label: "Create Class Subject Allocation",
+      },
+      {
+        key: "class-subject-allocations.update",
+        label: "Update Class Subject Allocation",
       },
     ],
 
-    Subjects: [
+    Departments: [{ key: "departments.view", label: "View Departments" }],
+
+    TeacherAssignments: [
       {
-        key: "subjects.view",
-        label: "View Subjects",
+        key: "teacher-assignments.view",
+        label: "View Teacher Assignments",
+      },
+      {
+        key: "teacher-assignments.create",
+        label: "Create Teacher Assignments",
+      },
+      {
+        key: "teacher-assignments.update",
+        label: "Update Teacher Assignments",
       },
     ],
 
     Teachers: [
-      {
-        key: "teachers.view",
-        label: "View Teachers",
-      },
-      {
-        key: "teachers.create",
-        label: "Create Teacher",
-      },
-      {
-        key: "teachers.update",
-        label: "Update Teacher",
-      },
+      { key: "teachers.view", label: "View Teachers" },
+      { key: "teachers.create", label: "Create Teacher" },
+      { key: "teachers.update", label: "Update Teacher" },
       {
         key: "teachers.password-reset",
         label: "Reset Teacher Password",
@@ -192,29 +153,24 @@ function AdminManagement() {
     ],
 
     Admins: [
-      {
-        key: "admins.manage",
-        label: "Manage Admins",
-      },
-
-      {
-        key: "admins.create",
-        label: "Create Admin",
-      },
-
-      {
-        key: "admins.update",
-        label: "Update Admin Permissions",
-      },
-
-      {
-        key: "admins.delete",
-        label: "Delete Admin",
-      },
+      { key: "admins.manage", label: "Manage Admins" },
+      { key: "admins.create", label: "Create Admin" },
+      { key: "admins.update", label: "Update Admin Permissions" },
+      { key: "admins.delete", label: "Delete Admin" },
     ],
   };
 
-  const allPermissions = Object.values(permissionGroups)
+  // Normal admins can manage operational permissions only.
+  // Super admins can manage all registered permissions.
+  const manageablePermissionGroups = isSuperAdmin
+    ? permissionGroups
+    : Object.fromEntries(
+        Object.entries(permissionGroups).filter(
+          ([group]) => group !== "Admins",
+        ),
+      );
+
+  const allPermissions = Object.values(manageablePermissionGroups)
     .flat()
     .map((permission) => permission.key);
 
@@ -404,21 +360,21 @@ function AdminManagement() {
   */
 
   const toggleAllPermissions = () => {
-    if (permissions.length === allPermissions.length) {
-      setPermissions([]);
+    const hasAll = allPermissions.every((permission) =>
+      permissions.includes(permission),
+    );
+
+    if (hasAll) {
+      setPermissions((prev) =>
+        prev.filter((permission) => !allPermissions.includes(permission)),
+      );
     } else {
-      setPermissions([...allPermissions]);
+      setPermissions((prev) => [...new Set([...prev, ...allPermissions])]);
     }
   };
 
-  /*
-  =========================================
-  TOGGLE GROUP PERMISSIONS
-  =========================================
-  */
-
   const toggleGroupPermissions = (group) => {
-    const groupPermissions = permissionGroups[group].map(
+    const groupPermissions = manageablePermissionGroups[group].map(
       (permission) => permission.key,
     );
 
@@ -428,45 +384,39 @@ function AdminManagement() {
 
     if (hasAll) {
       setPermissions((prev) =>
-        prev.filter((item) => !groupPermissions.includes(item)),
+        prev.filter((permission) => !groupPermissions.includes(permission)),
       );
     } else {
       setPermissions((prev) => [...new Set([...prev, ...groupPermissions])]);
     }
   };
 
-  /*
-  =========================================
-  SAVE PERMISSIONS
-  =========================================
-  */
-
   const savePermissions = async () => {
     if (!canUpdateAdmins) {
       console.log("You do not have permission to update admin permissions.");
-
       return;
     }
 
     if (!selectedAdmin?._id) {
       console.error("Cannot update permissions: missing admin ID.");
-
       return;
     }
 
     try {
-      await api.patch(`/admins/${selectedAdmin._id}/permissions`, {
-        permissions,
-      });
+      const response = await api.patch(
+        `/admins/${selectedAdmin._id}/permissions`,
+        { permissions },
+      );
+
+      const updatedAdmin = response.data.admin;
+
+      if (!updatedAdmin?._id) {
+        throw new Error("The server did not return the updated administrator.");
+      }
 
       setAdmins((prev) =>
         prev.map((adminItem) =>
-          adminItem._id === selectedAdmin._id
-            ? {
-                ...adminItem,
-                permissions,
-              }
-            : adminItem,
+          adminItem._id === updatedAdmin._id ? updatedAdmin : adminItem,
         ),
       );
 
@@ -1138,7 +1088,9 @@ function AdminManagement() {
                   id="select-all-permissions"
                   name="selectAllPermissions"
                   type="checkbox"
-                  checked={permissions.length === allPermissions.length}
+                  checked={allPermissions.every((permission) =>
+                    permissions.includes(permission),
+                  )}
                   onChange={toggleAllPermissions}
                 />
 
@@ -1149,7 +1101,7 @@ function AdminManagement() {
                   PERMISSION GROUPS
               ========================================= */}
 
-              {Object.keys(permissionGroups).map((group) => (
+              {Object.keys(manageablePermissionGroups).map((group) => (
                 <div
                   key={group}
                   className="
@@ -1189,8 +1141,8 @@ function AdminManagement() {
                         id={`select-${group}`}
                         name={`select-${group}`}
                         type="checkbox"
-                        checked={permissionGroups[group].every((item) =>
-                          permissions.includes(item.key),
+                        checked={manageablePermissionGroups[group].every(
+                          (item) => permissions.includes(item.key),
                         )}
                         onChange={() => toggleGroupPermissions(group)}
                       />
@@ -1199,7 +1151,7 @@ function AdminManagement() {
                   </div>
 
                   <div className="space-y-2">
-                    {permissionGroups[group].map((permission) => (
+                    {manageablePermissionGroups[group].map((permission) => (
                       <label
                         key={permission.key}
                         htmlFor={`permission-${permission.key}`}

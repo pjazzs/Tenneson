@@ -297,7 +297,22 @@ exports.createStudent = asyncHandler(async (req, res) => {
     lastName: {
       $regex: new RegExp(`^${escapedLastName}$`, "i"),
     },
-    dateOfBirth: parsedDateOfBirth,
+    dateOfBirth: {
+      $gte: new Date(
+        parsedDateOfBirth.getFullYear(),
+        parsedDateOfBirth.getMonth(),
+        parsedDateOfBirth.getDate(),
+      ),
+      $lte: new Date(
+        parsedDateOfBirth.getFullYear(),
+        parsedDateOfBirth.getMonth(),
+        parsedDateOfBirth.getDate(),
+        23,
+        59,
+        59,
+        999,
+      ),
+    },
     isActive: true,
   });
 
@@ -895,8 +910,13 @@ exports.deleteStudent = asyncHandler(async (req, res) => {
       student: student._id,
     },
     {
-      isActive: false,
-      updatedBy: req.admin._id,
+      $set: {
+        isActive: false,
+        updatedBy: req.admin._id,
+      },
+      $inc: {
+        tokenVersion: 1,
+      },
     },
   );
 
@@ -997,6 +1017,7 @@ exports.restoreStudent = asyncHandler(async (req, res) => {
 
   credential.isActive = true;
   credential.updatedBy = req.admin._id;
+  credential.tokenVersion = (credential.tokenVersion || 0) + 1;
 
   await credential.save();
 
@@ -1911,9 +1932,43 @@ exports.downloadBulkCredentialReport = asyncHandler(async (req, res) => {
   |--------------------------------------------------------------------------
   */
 
-  report.consumed = true;
+  /*
+|--------------------------------------------------------------------------
+| Atomically Mark Report As Consumed
+|--------------------------------------------------------------------------
+*/
 
-  await report.save();
+  const claimedReport = await CredentialReport.findOneAndUpdate(
+    {
+      _id: report._id,
+      consumed: false,
+      expiresAt: { $gt: new Date() },
+    },
+    {
+      $set: { consumed: true },
+    },
+    {
+      new: true,
+    },
+  );
+
+  if (!claimedReport) {
+    const latestReport = await CredentialReport.findById(report._id).select(
+      "expiresAt consumed",
+    );
+
+    if (!latestReport || latestReport.expiresAt <= new Date()) {
+      return res.status(410).json({
+        success: false,
+        message: "Credential report has expired.",
+      });
+    }
+
+    return res.status(410).json({
+      success: false,
+      message: "Credential report has already been downloaded.",
+    });
+  }
 
   /*
   |--------------------------------------------------------------------------

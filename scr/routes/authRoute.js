@@ -5,7 +5,6 @@ const {
   changeAdminPassword,
 } = require("../controllers/authController");
 const { protect } = require("../middleware/authMiddleware");
-const { authorize } = require("../middleware/authorize");
 const {
   authLimiter,
   passwordChangeLimiter,
@@ -159,9 +158,6 @@ tags: ([
    *               password:
    *                 type: string
    *                 example: password123
-   *               role:
-   *                 type: string
-   *                 example: admin
    *     responses:
    *       201:
    *         description: Admin created successfully

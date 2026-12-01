@@ -2035,6 +2035,57 @@ describe("RESULT API", () => {
     };
   };
 
+  describe("PATCH /result-corrections/:revisionId/approve", () => {
+    test("rejects an inactive correction revision without approving it", async () => {
+      const { revision } = await createSubjectTeacherCorrectionPackage();
+
+      await ResultRevision.updateOne(
+        { _id: revision._id },
+        { $set: { isActive: false } },
+      );
+
+      const response = await request(app)
+        .patch(`${API}/result-corrections/${revision._id}/approve`)
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send({
+          principalComment: "This correction has been reviewed.",
+        });
+
+      expect(response.status).toBe(409);
+
+      const savedRevision = await ResultRevision.findById(revision._id);
+
+      expect(savedRevision.status).toBe("submitted");
+      expect(savedRevision.isActive).toBe(false);
+      expect(savedRevision.approvedBy).toBeNull();
+      expect(savedRevision.approvedAt).toBeNull();
+    });
+
+    test("rejects a correction that is no longer submitted", async () => {
+      const { revision } = await createSubjectTeacherCorrectionPackage();
+
+      await ResultRevision.updateOne(
+        { _id: revision._id },
+        { $set: { status: "approved" } },
+      );
+
+      const response = await request(app)
+        .patch(`${API}/result-corrections/${revision._id}/approve`)
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send({
+          principalComment: "This correction has been reviewed.",
+        });
+
+      expect(response.status).toBe(409);
+
+      const savedRevision = await ResultRevision.findById(revision._id);
+
+      expect(savedRevision.status).toBe("approved");
+      expect(savedRevision.approvedBy).toBeNull();
+      expect(savedRevision.approvedAt).toBeNull();
+    });
+  });
+
   describe("PATCH /result-corrections/:revisionId/reject", () => {
     test("rejects a valid submitted subject-teacher correction package", async () => {
       const { revision, correctionRequests } =

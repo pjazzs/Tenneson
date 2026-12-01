@@ -92,7 +92,7 @@ describe("TEACHER AUTHENTICATION API", () => {
       const response = await login();
 
       expect(response.statusCode).toBe(401);
-      expect(response.body.message).toBe("This teacher account is inactive.");
+      expect(response.body.message).toBe("Invalid email or password.");
     });
 
     test("returns a normal access token after password change", async () => {
@@ -156,6 +156,49 @@ describe("TEACHER AUTHENTICATION API", () => {
 
       expect(decoded.type).toBe("teacher");
       expect(decoded.tokenVersion).toBe(1);
+    });
+
+    test("rejects an invalid request body", async () => {
+      const loginResponse = await login();
+
+      const response = await request(app)
+        .patch("/api/v1/teacher/change-password")
+        .set(passwordChangeAuth(loginResponse.body.passwordChangeToken))
+        .send([]);
+
+      expect(response.statusCode).toBe(400);
+      expect(response.body.success).toBe(false);
+    });
+
+    test("rejects a non-string new password", async () => {
+      const loginResponse = await login();
+
+      const response = await request(app)
+        .patch("/api/v1/teacher/change-password")
+        .set(passwordChangeAuth(loginResponse.body.passwordChangeToken))
+        .send({
+          newPassword: { invalid: true },
+          confirmPassword: "NewTeacher123!",
+        });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.body.success).toBe(false);
+    });
+
+    test("rejects a new password exceeding 72 UTF-8 bytes", async () => {
+      const loginResponse = await login();
+      const longPassword = "A".repeat(73);
+
+      const response = await request(app)
+        .patch("/api/v1/teacher/change-password")
+        .set(passwordChangeAuth(loginResponse.body.passwordChangeToken))
+        .send({
+          newPassword: longPassword,
+          confirmPassword: longPassword,
+        });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.body.success).toBe(false);
     });
 
     test("rejects a weak password", async () => {

@@ -1,4 +1,3 @@
-
 const request = require("supertest");
 const app = require("../../app");
 const Admin = require("../../models/Admin");
@@ -16,12 +15,10 @@ const setupAdmin = async () => {
     role: "super_admin",
   });
 
-  const superAdminLogin = await request(app)
-    .post("/api/v1/auth/login")
-    .send({
-      email: uniqueEmail,
-      password: "password123",
-    });
+  const superAdminLogin = await request(app).post("/api/v1/auth/login").send({
+    email: uniqueEmail,
+    password: "password123",
+  });
 
   const superAdminToken = superAdminLogin.body.token;
 
@@ -34,19 +31,15 @@ const setupAdmin = async () => {
       fullName: "Test Admin",
       email: adminEmail,
       password: "password123",
-      permissions: [
-        "students.create",
-      ],
+      permissions: ["students.create", "students.view"],
     });
 
   expect(registerResponse.statusCode).toBe(201);
 
-  const loginResponse = await request(app)
-    .post("/api/v1/auth/login")
-    .send({
-      email: adminEmail,
-      password: "password123",
-    });
+  const loginResponse = await request(app).post("/api/v1/auth/login").send({
+    email: adminEmail,
+    password: "password123",
+  });
 
   expect(loginResponse.statusCode).toBe(200);
 
@@ -54,4 +47,3 @@ const setupAdmin = async () => {
 };
 
 module.exports = setupAdmin;
-

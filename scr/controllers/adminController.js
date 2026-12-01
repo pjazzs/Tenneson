@@ -2,17 +2,19 @@ const mongoose = require("mongoose");
 const Admin = require("../models/Admin");
 const asyncHandler = require("express-async-handler");
 const createAuditLog = require("../utils/createAuditLog");
+const {
+  PERMISSION_SET,
+  ADMIN_PRIVILEGED_PERMISSION_SET,
+} = require("../constants/permissions");
 
 // ===============================
 // Get All Admins
 // ===============================
 
 exports.getAdmins = asyncHandler(async (req, res) => {
-  const admins = await Admin.find()
-    .select("-password")
-    .sort({
-      createdAt: -1,
-    });
+  const admins = await Admin.find().select("-password").sort({
+    createdAt: -1,
+  });
 
   return res.status(200).json({
     success: true,
@@ -26,12 +28,9 @@ exports.getAdmins = asyncHandler(async (req, res) => {
 // ===============================
 
 exports.updatePermissions = asyncHandler(async (req, res) => {
-  const { permissions } = req.body;
+  const { permissions } = req.body || {};
 
-  // ===============================
   // Validate Admin ID
-  // ===============================
-
   if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
     return res.status(400).json({
       success: false,
@@ -39,10 +38,7 @@ exports.updatePermissions = asyncHandler(async (req, res) => {
     });
   }
 
-  // ===============================
-  // Validate Permissions
-  // ===============================
-
+  // Validate permissions array
   if (!Array.isArray(permissions)) {
     return res.status(400).json({
       success: false,
@@ -50,10 +46,28 @@ exports.updatePermissions = asyncHandler(async (req, res) => {
     });
   }
 
-  // ===============================
-  // Find Admin
-  // ===============================
+  // Reject invalid permission keys and non-string values
+  if (
+    permissions.some(
+      (permission) =>
+        typeof permission !== "string" || !PERMISSION_SET.has(permission),
+    )
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "One or more permissions are invalid.",
+    });
+  }
 
+  // Reject duplicate permissions
+  if (new Set(permissions).size !== permissions.length) {
+    return res.status(400).json({
+      success: false,
+      message: "Duplicate permissions are not allowed.",
+    });
+  }
+
+  // Find target administrator
   const admin = await Admin.findById(req.params.id);
 
   if (!admin) {
@@ -63,11 +77,7 @@ exports.updatePermissions = asyncHandler(async (req, res) => {
     });
   }
 
-  // ===============================
-  // Prevent Permission Changes
-  // To Super Admin
-  // ===============================
-
+  // Never allow permission modification on super admins
   if (admin.role === "super_admin") {
     return res.status(403).json({
       success: false,
@@ -75,18 +85,54 @@ exports.updatePermissions = asyncHandler(async (req, res) => {
     });
   }
 
-  // ===============================
-  // Update Permissions
-  // ===============================
+  const isSuperAdmin = req.admin.role === "super_admin";
 
-  admin.permissions = permissions;
+  let updatedPermissions;
+
+  if (isSuperAdmin) {
+    // Super admins can manage every registered permission
+    updatedPermissions = permissions;
+  } else {
+    // Preserve existing privileged permissions
+    const existingPrivilegedPermissions = (admin.permissions || []).filter(
+      (permission) => ADMIN_PRIVILEGED_PERMISSION_SET.has(permission),
+    );
+
+    // Normal admins cannot grant new privileged permissions
+    const requestedPrivilegedPermissions = permissions.filter((permission) =>
+      ADMIN_PRIVILEGED_PERMISSION_SET.has(permission),
+    );
+
+    const attemptsToGrantPrivilegedPermission =
+      requestedPrivilegedPermissions.some(
+        (permission) => !existingPrivilegedPermissions.includes(permission),
+      );
+
+    if (attemptsToGrantPrivilegedPermission) {
+      return res.status(403).json({
+        success: false,
+        message: "You cannot grant admin management permissions.",
+      });
+    }
+
+    // Normal admins can manage operational permissions only.
+    // Existing admins.* permissions are preserved automatically.
+    const operationalPermissions = permissions.filter(
+      (permission) => !ADMIN_PRIVILEGED_PERMISSION_SET.has(permission),
+    );
+
+    updatedPermissions = [
+      ...operationalPermissions,
+      ...existingPrivilegedPermissions,
+    ];
+  }
+
+  // Save permissions
+  admin.permissions = updatedPermissions;
 
   await admin.save();
 
-  // ===============================
   // Audit Log
-  // ===============================
-
   await createAuditLog({
     user: req.admin._id,
     action: "UPDATE_PERMISSION",
@@ -95,17 +141,10 @@ exports.updatePermissions = asyncHandler(async (req, res) => {
     req,
   });
 
-  // ===============================
-  // Remove Password
-  // ===============================
-
+  // Remove password from response
   const safeAdmin = admin.toObject();
 
   delete safeAdmin.password;
-
-  // ===============================
-  // Response
-  // ===============================
 
   return res.status(200).json({
     success: true,

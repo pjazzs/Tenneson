@@ -9,7 +9,7 @@ const { authorizePermission } = require("../middleware/permissionMiddleware");
 router.get(
   "/departments",
   protect,
-  authorizePermission("students.update"),
+  authorizePermission("departments.view"),
   getDepartments,
 );
 

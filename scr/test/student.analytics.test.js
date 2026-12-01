@@ -17,7 +17,7 @@ describe("Student Analytics API", () => {
       email: adminEmail,
       password: hashedPassword,
       role: "admin",
-      permissions: [],
+      permissions: ["students.view"],
     });
 
     const loginResponse = await request(app).post("/api/v1/auth/login").send({

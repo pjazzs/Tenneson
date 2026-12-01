@@ -16,32 +16,67 @@ const createAuditLog = require("../utils/createAuditLog");
 
 const validateObjectId = (id) => mongoose.isValidObjectId(id);
 
-const sendInvalidId = (res, field) => {
-  return res.status(400).json({
+const isPlainObject = (value) => {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+
+  const prototype = Object.getPrototypeOf(value);
+
+  return prototype === Object.prototype || prototype === null;
+};
+
+const sendInvalidId = (res, field) =>
+  res.status(400).json({
     success: false,
     message: `Invalid ${field} ID.`,
   });
-};
+
+const sendInvalidBody = (res) =>
+  res.status(400).json({
+    success: false,
+    message: "Request body must be a valid object.",
+  });
 
 const handleDuplicateError = (error, res) => {
   if (error.code !== 11000) return false;
 
-  return res.status(409).json({
+  res.status(409).json({
     success: false,
     message:
       "This subject has already been allocated to this class and department.",
   });
+
+  return true;
 };
 
+const parsePositiveInteger = (value, field, defaultValue, maximum) => {
+  if (value === undefined) {
+    return { value: defaultValue };
+  }
+
+  if (typeof value !== "string" || !/^[1-9]\d*$/.test(value)) {
+    return {
+      error: `${field} must be a positive integer.`,
+    };
+  }
+
+  const parsed = Number(value);
+
+  if (!Number.isSafeInteger(parsed)) {
+    return {
+      error: `${field} must be a valid positive integer.`,
+    };
+  }
+
+  return {
+    value: maximum ? Math.min(parsed, maximum) : parsed,
+  };
+};
 /*
 |--------------------------------------------------------------------------
 | ALLOCATION OPTIONS
 |--------------------------------------------------------------------------
-|
-| Returns the active classes, departments and subjects required by the
-| allocation form. This avoids depending on the existing departments
-| endpoint and its unrelated permission.
-|
 */
 
 exports.getAllocationOptions = asyncHandler(async (req, res) => {
@@ -79,19 +114,37 @@ exports.getAllocationOptions = asyncHandler(async (req, res) => {
 */
 
 exports.getClassSubjectAllocations = asyncHandler(async (req, res) => {
-  const requestedPage = Number(req.query.page);
-  const requestedLimit = Number(req.query.limit);
+  const pageResult = parsePositiveInteger(req.query.page, "Page", 1);
+  const limitResult = parsePositiveInteger(req.query.limit, "Limit", 20, 100);
 
-  const page =
-    Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  if (pageResult.error) {
+    return res.status(400).json({
+      success: false,
+      message: pageResult.error,
+    });
+  }
 
-  const limit =
-    Number.isInteger(requestedLimit) && requestedLimit > 0
-      ? Math.min(requestedLimit, 100)
-      : 20;
+  if (limitResult.error) {
+    return res.status(400).json({
+      success: false,
+      message: limitResult.error,
+    });
+  }
 
-  const status =
-    typeof req.query.status === "string" ? req.query.status : "active";
+  const page = pageResult.value;
+  const limit = limitResult.value;
+
+  const status = req.query.status === undefined ? "active" : req.query.status;
+
+  if (
+    typeof status !== "string" ||
+    !["active", "inactive", "all"].includes(status)
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Status must be active, inactive, or all.",
+    });
+  }
 
   const filter = {};
 
@@ -99,11 +152,6 @@ exports.getClassSubjectAllocations = asyncHandler(async (req, res) => {
     filter.isActive = true;
   } else if (status === "inactive") {
     filter.isActive = false;
-  } else if (status !== "all") {
-    return res.status(400).json({
-      success: false,
-      message: "Status must be active, inactive, or all.",
-    });
   }
 
   const filters = [
@@ -124,38 +172,27 @@ exports.getClassSubjectAllocations = asyncHandler(async (req, res) => {
   }
 
   if (req.query.departmentId !== undefined) {
-    if (req.query.departmentId === "none") {
+    const departmentId = req.query.departmentId;
+
+    if (departmentId === "none") {
       filter.department = null;
     } else {
-      if (
-        typeof req.query.departmentId !== "string" ||
-        !validateObjectId(req.query.departmentId)
-      ) {
+      if (typeof departmentId !== "string" || !validateObjectId(departmentId)) {
         return sendInvalidId(res, "department");
       }
 
-      filter.department = req.query.departmentId;
+      filter.department = departmentId;
     }
-  }
-
-  for (const [queryField, databaseField] of filters) {
-    const value = req.query[queryField];
-
-    if (value !== undefined) {
-      if (typeof value !== "string" || !validateObjectId(value)) {
-        return sendInvalidId(res, queryField);
-      }
-
-      filter[databaseField] = value;
-    }
-  }
-
-  // Explicitly filter junior allocations with no department.
-  if (req.query.departmentId === "none") {
-    filter.department = null;
   }
 
   const skip = (page - 1) * limit;
+
+  if (!Number.isSafeInteger(skip)) {
+    return res.status(400).json({
+      success: false,
+      message: "Page value is too large.",
+    });
+  }
 
   const [allocations, totalAllocations] = await Promise.all([
     ClassSubjectAllocation.find(filter)
@@ -191,6 +228,10 @@ exports.getClassSubjectAllocations = asyncHandler(async (req, res) => {
 */
 
 exports.createClassSubjectAllocation = asyncHandler(async (req, res) => {
+  if (!isPlainObject(req.body)) {
+    return sendInvalidBody(res);
+  }
+
   const { schoolClass, department, subject } = req.body;
 
   if (
@@ -320,12 +361,16 @@ exports.createClassSubjectAllocation = asyncHandler(async (req, res) => {
 | ACTIVATE / DEACTIVATE ALLOCATION
 |--------------------------------------------------------------------------
 |
-| Deactivation does not delete the allocation or any teacher assignments
-| associated with it.
+| Deactivation does not delete the allocation or associated teacher
+| assignments.
 |
 */
 
 exports.updateClassSubjectAllocationStatus = asyncHandler(async (req, res) => {
+  if (!isPlainObject(req.body)) {
+    return sendInvalidBody(res);
+  }
+
   const { id } = req.params;
   const { isActive } = req.body;
 
@@ -361,7 +406,7 @@ exports.updateClassSubjectAllocationStatus = asyncHandler(async (req, res) => {
       return res.status(400).json({
         success: false,
         message:
-          "Cannot activate this allocation while its class, subject, or department is inactive.",
+          "Cannot activate this allocation while its class, subject, or department is inactive or unavailable.",
       });
     }
   }
@@ -379,11 +424,14 @@ exports.updateClassSubjectAllocationStatus = asyncHandler(async (req, res) => {
 
   await allocation.save();
 
+  const subjectName = allocation.subject?.name || "the subject";
+  const className = allocation.schoolClass?.name || "the class";
+
   await createAuditLog({
     user: req.admin._id,
     action: isActive ? "ACTIVATE" : "DEACTIVATE",
     module: "CLASS_SUBJECT_ALLOCATION",
-    description: `${req.admin.fullName} ${isActive ? "activated" : "deactivated"} the ${allocation.subject.name} allocation for ${allocation.schoolClass.name}.`,
+    description: `${req.admin.fullName} ${isActive ? "activated" : "deactivated"} the ${subjectName} allocation for ${className}.`,
     req,
   });
 

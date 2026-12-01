@@ -1,7 +1,7 @@
 const request = require("supertest");
 const bcrypt = require("bcrypt");
 const mongoose = require("mongoose");
-
+const jwt = require("jsonwebtoken");
 const app = require("../app");
 const Admin = require("../models/Admin");
 const StudentCredential = require("../models/StudentCredential");
@@ -161,6 +161,50 @@ describe("Student Archive API", () => {
     expect(credentialAfterArchive.isActive).toBe(false);
   });
 
+  test("Should invalidate existing student tokens after archive and restore", async () => {
+    const credentialBefore = await StudentCredential.findOne({
+      username: studentId,
+    });
+
+    expect(credentialBefore).not.toBeNull();
+
+    const originalTokenVersion = credentialBefore.tokenVersion;
+
+    const oldToken = jwt.sign(
+      {
+        id: credentialBefore._id.toString(),
+        type: "student",
+        tokenVersion: originalTokenVersion,
+      },
+      process.env.JWT_SECRET,
+      { expiresIn: "15m" },
+    );
+
+    const archiveResponse = await request(app)
+      .delete(`/api/v1/students/${studentMongoId}`)
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(archiveResponse.statusCode).toBe(200);
+
+    const restoreResponse = await request(app)
+      .patch(`/api/v1/students/${studentMongoId}/restore`)
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(restoreResponse.statusCode).toBe(200);
+
+    const credentialAfter = await StudentCredential.findOne({
+      username: studentId,
+    });
+
+    expect(credentialAfter.isActive).toBe(true);
+    expect(credentialAfter.tokenVersion).toBe(originalTokenVersion + 2);
+
+    const oldTokenResponse = await request(app)
+      .get("/api/v1/student/me")
+      .set("Authorization", `Bearer ${oldToken}`);
+
+    expect(oldTokenResponse.statusCode).toBe(401);
+  });
   test("Should paginate archived students", async () => {
     const studentsToCreate = 25;
 

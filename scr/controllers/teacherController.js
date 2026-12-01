@@ -56,7 +56,16 @@ const handleDuplicateError = (error, res) => {
 */
 
 exports.createTeacher = asyncHandler(async (req, res) => {
-  const { fullName, email, phone, employeeId } = req.body;
+  const requestBody = req.body || {};
+
+  if (typeof requestBody !== "object" || Array.isArray(requestBody)) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid request body.",
+    });
+  }
+
+  const { fullName, email, phone, employeeId } = requestBody;
 
   if (
     typeof fullName !== "string" ||
@@ -70,19 +79,48 @@ exports.createTeacher = asyncHandler(async (req, res) => {
     });
   }
 
+  const normalizedFullName = fullName.trim();
   const normalizedEmail = email.trim().toLowerCase();
+
+  if (normalizedFullName.length > 120) {
+    return res.status(400).json({
+      success: false,
+      message: "Teacher's full name must not exceed 120 characters.",
+    });
+  }
+
+  if (
+    normalizedEmail.length > 254 ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Please provide a valid email address.",
+    });
+  }
+
+  if (
+    employeeId !== undefined &&
+    employeeId !== null &&
+    typeof employeeId !== "string"
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Employee ID must be a text value.",
+    });
+  }
+
+  if (phone !== undefined && phone !== null && typeof phone !== "string") {
+    return res.status(400).json({
+      success: false,
+      message: "Phone number must be a text value.",
+    });
+  }
 
   const normalizedEmployeeId =
     typeof employeeId === "string" && employeeId.trim()
       ? employeeId.trim().toUpperCase()
       : undefined;
-
-  if (normalizedEmail.length > 254) {
-    return res.status(400).json({
-      success: false,
-      message: "Email address is too long.",
-    });
-  }
 
   if (normalizedEmployeeId && normalizedEmployeeId.length > 50) {
     return res.status(400).json({
@@ -91,14 +129,9 @@ exports.createTeacher = asyncHandler(async (req, res) => {
     });
   }
 
-  if (phone !== undefined && typeof phone !== "string") {
-    return res.status(400).json({
-      success: false,
-      message: "Phone number must be a string.",
-    });
-  }
+  const normalizedPhone = typeof phone === "string" ? phone.trim() : "";
 
-  if (phone && phone.trim().length > 30) {
+  if (normalizedPhone.length > 30) {
     return res.status(400).json({
       success: false,
       message: "Phone number must not exceed 30 characters.",
@@ -111,9 +144,9 @@ exports.createTeacher = asyncHandler(async (req, res) => {
 
   try {
     teacher = await Teacher.create({
-      fullName: fullName.trim(),
+      fullName: normalizedFullName,
       email: normalizedEmail,
-      phone: phone ? phone.trim() : "",
+      phone: normalizedPhone,
       employeeId: normalizedEmployeeId,
       password: temporaryPassword,
       mustChangePassword: true,
@@ -127,7 +160,7 @@ exports.createTeacher = asyncHandler(async (req, res) => {
     if (error.name === "ValidationError") {
       return res.status(400).json({
         success: false,
-        message: error.message,
+        message: "Please check the teacher details and try again.",
       });
     }
 
@@ -165,22 +198,65 @@ exports.createTeacher = asyncHandler(async (req, res) => {
 */
 
 exports.getTeachers = asyncHandler(async (req, res) => {
-  const requestedPage = Number(req.query.page);
-  const requestedLimit = Number(req.query.limit);
+  const hasPage = req.query.page !== undefined;
+  const hasLimit = req.query.limit !== undefined;
 
-  const page =
-    Number.isInteger(requestedPage) && requestedPage > 0 ? requestedPage : 1;
+  if (
+    (hasPage &&
+      (typeof req.query.page !== "string" || !/^\d+$/.test(req.query.page))) ||
+    (hasLimit &&
+      (typeof req.query.limit !== "string" || !/^\d+$/.test(req.query.limit)))
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Page and limit must be positive integers.",
+    });
+  }
 
-  const limit =
-    Number.isInteger(requestedLimit) && requestedLimit > 0
-      ? Math.min(requestedLimit, 100)
-      : 10;
+  const requestedPage = hasPage ? Number(req.query.page) : 1;
+  const requestedLimit = hasLimit ? Number(req.query.limit) : 10;
 
-  const search =
-    typeof req.query.search === "string" ? req.query.search.trim() : "";
+  if (!Number.isSafeInteger(requestedPage) || requestedPage < 1) {
+    return res.status(400).json({
+      success: false,
+      message: "Page must be a positive integer.",
+    });
+  }
 
-  const status =
-    typeof req.query.status === "string" ? req.query.status : "active";
+  if (!Number.isSafeInteger(requestedLimit) || requestedLimit < 1) {
+    return res.status(400).json({
+      success: false,
+      message: "Limit must be a positive integer.",
+    });
+  }
+
+  const page = requestedPage;
+  const limit = Math.min(requestedLimit, 100);
+
+  if (req.query.search !== undefined && typeof req.query.search !== "string") {
+    return res.status(400).json({
+      success: false,
+      message: "Search must be a string.",
+    });
+  }
+
+  const search = (req.query.search || "").trim();
+
+  if (search.length > 100) {
+    return res.status(400).json({
+      success: false,
+      message: "Search must not exceed 100 characters.",
+    });
+  }
+
+  if (req.query.status !== undefined && typeof req.query.status !== "string") {
+    return res.status(400).json({
+      success: false,
+      message: "Status must be active, inactive, or all.",
+    });
+  }
+
+  const status = req.query.status || "active";
 
   const query = {};
 
@@ -230,7 +306,6 @@ exports.getTeachers = asyncHandler(async (req, res) => {
     },
   });
 });
-
 /*
 |--------------------------------------------------------------------------
 | GET SINGLE TEACHER
@@ -241,7 +316,9 @@ exports.getTeacher = asyncHandler(async (req, res) => {
   if (!validateTeacherId(req.params.id, res)) return;
 
   const teacher = await Teacher.findById(req.params.id)
-    .select("-password")
+    .select(
+      "_id fullName email phone employeeId mustChangePassword isActive createdBy updatedBy createdAt updatedAt",
+    )
     .populate("createdBy", "fullName email")
     .populate("updatedBy", "fullName email")
     .lean();
@@ -258,7 +335,6 @@ exports.getTeacher = asyncHandler(async (req, res) => {
     teacher,
   });
 });
-
 /*
 |--------------------------------------------------------------------------
 | UPDATE TEACHER
@@ -268,13 +344,22 @@ exports.getTeacher = asyncHandler(async (req, res) => {
 exports.updateTeacher = asyncHandler(async (req, res) => {
   if (!validateTeacherId(req.params.id, res)) return;
 
+  const requestBody = req.body || {};
+
+  if (typeof requestBody !== "object" || Array.isArray(requestBody)) {
+    return res.status(400).json({
+      success: false,
+      message: "Invalid request body.",
+    });
+  }
+
   const allowedFields = ["fullName", "email", "phone", "employeeId"];
 
   const updateData = {};
 
   for (const field of allowedFields) {
-    if (Object.prototype.hasOwnProperty.call(req.body, field)) {
-      updateData[field] = req.body[field];
+    if (Object.prototype.hasOwnProperty.call(requestBody, field)) {
+      updateData[field] = requestBody[field];
     }
   }
 
@@ -297,6 +382,13 @@ exports.updateTeacher = asyncHandler(async (req, res) => {
     }
 
     updateData.fullName = updateData.fullName.trim();
+
+    if (updateData.fullName.length > 120) {
+      return res.status(400).json({
+        success: false,
+        message: "Teacher's full name must not exceed 120 characters.",
+      });
+    }
   }
 
   if (Object.prototype.hasOwnProperty.call(updateData, "email")) {
@@ -309,10 +401,13 @@ exports.updateTeacher = asyncHandler(async (req, res) => {
 
     updateData.email = updateData.email.trim().toLowerCase();
 
-    if (updateData.email.length > 254) {
+    if (
+      updateData.email.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(updateData.email)
+    ) {
       return res.status(400).json({
         success: false,
-        message: "Email address is too long.",
+        message: "Please provide a valid email address.",
       });
     }
   }
@@ -346,6 +441,13 @@ exports.updateTeacher = asyncHandler(async (req, res) => {
     updateData.employeeId = updateData.employeeId.trim()
       ? updateData.employeeId.trim().toUpperCase()
       : undefined;
+
+    if (updateData.employeeId && updateData.employeeId.length > 50) {
+      return res.status(400).json({
+        success: false,
+        message: "Employee ID must not exceed 50 characters.",
+      });
+    }
   }
 
   const teacher = await Teacher.findById(req.params.id);
@@ -369,7 +471,7 @@ exports.updateTeacher = asyncHandler(async (req, res) => {
     if (error.name === "ValidationError") {
       return res.status(400).json({
         success: false,
-        message: error.message,
+        message: "Please check the teacher details and try again.",
       });
     }
 
@@ -402,6 +504,13 @@ exports.updateTeacher = asyncHandler(async (req, res) => {
 
 exports.updateTeacherStatus = asyncHandler(async (req, res) => {
   if (!validateTeacherId(req.params.id, res)) return;
+
+  if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+    return res.status(400).json({
+      success: false,
+      message: "A valid request body is required.",
+    });
+  }
 
   const { isActive } = req.body;
 
@@ -458,7 +567,6 @@ exports.updateTeacherStatus = asyncHandler(async (req, res) => {
       fullName: teacher.fullName,
       email: teacher.email,
       isActive: teacher.isActive,
-      tokenVersion: teacher.tokenVersion,
     },
   });
 });
@@ -471,6 +579,13 @@ exports.updateTeacherStatus = asyncHandler(async (req, res) => {
 
 exports.resetTeacherPassword = asyncHandler(async (req, res) => {
   if (!validateTeacherId(req.params.id, res)) return;
+
+  if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+    return res.status(400).json({
+      success: false,
+      message: "A valid request body is required.",
+    });
+  }
 
   const teacher = await Teacher.findById(req.params.id);
 

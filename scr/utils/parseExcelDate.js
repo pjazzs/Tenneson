@@ -76,7 +76,13 @@ const parseExcelDate = (value) => {
   // Handle Excel date numbers
 
   if (typeof value === "number") {
-    return new Date(Math.round((value - 25569) * 86400 * 1000));
+    const excelDate = new Date(Math.round((value - 25569) * 86400 * 1000));
+
+    return new Date(
+      excelDate.getUTCFullYear(),
+      excelDate.getUTCMonth(),
+      excelDate.getUTCDate(),
+    );
   }
 
   return null;

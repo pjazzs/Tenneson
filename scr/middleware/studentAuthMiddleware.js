@@ -1,4 +1,5 @@
 const jwt = require("jsonwebtoken");
+const mongoose = require("mongoose");
 const StudentCredential = require("../models/StudentCredential");
 
 /*
@@ -126,7 +127,7 @@ const requireStudent = async (req, res, next) => {
     |--------------------------------------------------------------------------
     */
 
-    if (!decoded.id) {
+    if (!decoded.id || !mongoose.isValidObjectId(decoded.id)) {
       return res.status(401).json({
         success: false,
         message: "Invalid student authentication token.",
@@ -217,9 +218,22 @@ const requireStudent = async (req, res, next) => {
 
     next();
   } catch (error) {
-    return res.status(401).json({
+    if (
+      error instanceof jwt.JsonWebTokenError ||
+      error instanceof jwt.TokenExpiredError ||
+      error instanceof jwt.NotBeforeError
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid or expired student authentication token.",
+      });
+    }
+
+    console.error("Student authentication middleware error:", error);
+
+    return res.status(500).json({
       success: false,
-      message: "Invalid or expired student authentication token.",
+      message: "An unexpected error occurred. Please try again.",
     });
   }
 };
@@ -236,6 +250,16 @@ const requireStudentPasswordChanged = async (req, res, next) => {
       return res.status(401).json({
         success: false,
         message: "Student authentication is required.",
+      });
+    }
+
+    // Password-change tokens must never access normal student resources.
+    if (req.studentTokenType === "student_password_change") {
+      return res.status(403).json({
+        success: false,
+        message:
+          "You must change your password before accessing this resource.",
+        requiresPasswordChange: true,
       });
     }
 

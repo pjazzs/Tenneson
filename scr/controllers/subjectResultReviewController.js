@@ -170,6 +170,13 @@ exports.approveSubjectResultSubmission = asyncHandler(async (req, res) => {
 
   try {
     await dbSession.withTransaction(async () => {
+      // Reset callback state because MongoDB may retry the transaction.
+      acceptedRequestId = null;
+      acceptedRevisionId = null;
+      // Reset callback state because MongoDB may retry the transaction.
+      approvedSubmission = null;
+      term = "";
+
       const submission =
         await SubjectResultSubmission.findById(id).session(dbSession);
 
@@ -326,6 +333,13 @@ exports.rejectSubjectResultSubmission = asyncHandler(async (req, res) => {
 
   try {
     await dbSession.withTransaction(async () => {
+      // Reset callback state because MongoDB may retry the transaction.
+      returnedRequestId = null;
+      returnedRevisionId = null;
+      // Reset callback state because MongoDB may retry the transaction.
+      rejectedSubmission = null;
+      term = "";
+
       const submission =
         await SubjectResultSubmission.findById(id).session(dbSession);
 

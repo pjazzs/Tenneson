@@ -141,6 +141,111 @@ describe("Admin Management API", () => {
     ]);
   });
 
+  test("Should prevent normal admin from granting admins.create", async () => {
+    const response = await request(app)
+      .patch(`/api/v1/admins/${targetAdmin._id}/permissions`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        permissions: ["students.view", "admins.create"],
+      });
+
+    expect(response.statusCode).toBe(403);
+    expect(response.body.success).toBe(false);
+    expect(response.body.message).toBe(
+      "You cannot grant admin management permissions.",
+    );
+
+    const updatedAdmin = await Admin.findById(targetAdmin._id);
+
+    expect(updatedAdmin.permissions).toEqual([]);
+  });
+
+  test("Should preserve existing admins permissions when normal admin updates operational permissions", async () => {
+    targetAdmin.permissions = ["admins.create", "admins.update"];
+    await targetAdmin.save();
+
+    const response = await request(app)
+      .patch(`/api/v1/admins/${targetAdmin._id}/permissions`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        permissions: ["students.view", "students.create"],
+      });
+
+    expect(response.statusCode).toBe(200);
+
+    expect(response.body.admin.permissions).toEqual(
+      expect.arrayContaining([
+        "students.view",
+        "students.create",
+        "admins.create",
+        "admins.update",
+      ]),
+    );
+
+    expect(response.body.admin.permissions).toHaveLength(4);
+
+    const updatedAdmin = await Admin.findById(targetAdmin._id);
+
+    expect(updatedAdmin.permissions).toEqual(
+      expect.arrayContaining([
+        "students.view",
+        "students.create",
+        "admins.create",
+        "admins.update",
+      ]),
+    );
+  });
+
+  test("Should reject unknown permission keys", async () => {
+    const response = await request(app)
+      .patch(`/api/v1/admins/${targetAdmin._id}/permissions`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        permissions: ["students.view", "unknown.permission"],
+      });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.body.message).toBe("One or more permissions are invalid.");
+  });
+
+  test("Should reject duplicate permission keys", async () => {
+    const response = await request(app)
+      .patch(`/api/v1/admins/${targetAdmin._id}/permissions`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({
+        permissions: ["students.view", "students.view"],
+      });
+
+    expect(response.statusCode).toBe(400);
+    expect(response.body.message).toBe(
+      "Duplicate permissions are not allowed.",
+    );
+  });
+
+  test("Should allow super admin to grant privileged permissions", async () => {
+    const response = await request(app)
+      .patch(`/api/v1/admins/${targetAdmin._id}/permissions`)
+      .set("Authorization", `Bearer ${superAdminToken}`)
+      .send({
+        permissions: ["students.view", "admins.create", "admins.update"],
+      });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.body.admin.permissions).toEqual([
+      "students.view",
+      "admins.create",
+      "admins.update",
+    ]);
+
+    const updatedAdmin = await Admin.findById(targetAdmin._id);
+
+    expect(updatedAdmin.permissions).toEqual([
+      "students.view",
+      "admins.create",
+      "admins.update",
+    ]);
+  });
+
   test("Should reject invalid admin ID when updating permissions", async () => {
     const response = await request(app)
       .patch("/api/v1/admins/invalid-id/permissions")

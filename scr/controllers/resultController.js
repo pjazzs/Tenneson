@@ -3800,6 +3800,8 @@ exports.acceptSubjectResultCorrectionRequest = asyncHandler(
 
     try {
       await session.withTransaction(async () => {
+        acceptedRequest = undefined;
+        student = undefined;
         /*
          * 1. Find the active correction request.
          */
@@ -4091,6 +4093,8 @@ exports.returnSubjectResultCorrectionRequest = asyncHandler(
 
     try {
       await session.withTransaction(async () => {
+        returnedRequest = undefined;
+        student = undefined;
         /*
          * 1. Find the active correction request.
          */
@@ -4547,6 +4551,10 @@ exports.createSubjectResultCorrectionRequest = asyncHandler(
       let revisionWasCreated = false;
 
       await dbSession.withTransaction(async () => {
+        // Reset callback state because MongoDB may retry the transaction.
+        createdRevision = null;
+        createdRequest = null;
+        revisionWasCreated = false;
         /*
          * Re-fetch the official result within the transaction.
          */
@@ -5189,6 +5197,9 @@ const submitSubjectTeacherCorrectionRevision = async (req, res) => {
 
   try {
     await session.withTransaction(async () => {
+      // Reset callback state because MongoDB may retry the transaction.
+      revision = undefined;
+      student = undefined;
       revision = await ResultRevision.findById(req.params.revisionId).session(
         session,
       );
@@ -5491,6 +5502,9 @@ exports.approveResultCorrection = asyncHandler(async (req, res) => {
 
   try {
     await session.withTransaction(async () => {
+      // Reset callback state because MongoDB may retry the transaction.
+      revision = undefined;
+      student = undefined;
       revision = await ResultRevision.findById(req.params.revisionId).session(
         session,
       );
@@ -5500,10 +5514,9 @@ exports.approveResultCorrection = asyncHandler(async (req, res) => {
       }
 
       if (revision.status !== "submitted" || !revision.isActive) {
-        return sendError(
-          res,
+        throw createControllerError(
+          "Only active submitted corrections can be approved.",
           409,
-          "Only active submitted corrections can be rejected.",
         );
       }
 
@@ -5716,6 +5729,9 @@ exports.rejectResultCorrection = asyncHandler(async (req, res) => {
     let returnedRequestCount = 0;
 
     await session.withTransaction(async () => {
+      // Reset callback state because MongoDB may retry the transaction.
+      rejectedRevision = undefined;
+      returnedRequestCount = 0;
       const currentRevision = await ResultRevision.findById(
         revision._id,
       ).session(session);
@@ -5842,6 +5858,10 @@ exports.publishResultCorrection = asyncHandler(async (req, res) => {
 
   try {
     await session.withTransaction(async () => {
+      // Reset callback state because MongoDB may retry the transaction.
+      revision = undefined;
+      officialResult = undefined;
+      student = undefined;
       revision = await ResultRevision.findById(req.params.revisionId).session(
         session,
       );

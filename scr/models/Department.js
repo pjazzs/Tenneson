@@ -1,6 +1,12 @@
 const mongoose = require("mongoose");
 
-const DEPARTMENTS = ["Arts", "Science", "Commercial"];
+const DEPARTMENT_CODES = Object.freeze({
+  Arts: "ART",
+  Science: "SCI",
+  Commercial: "COM",
+});
+
+const DEPARTMENTS = Object.freeze(Object.keys(DEPARTMENT_CODES));
 
 const departmentSchema = new mongoose.Schema(
   {
@@ -14,7 +20,7 @@ const departmentSchema = new mongoose.Schema(
     code: {
       type: String,
       required: [true, "Department code is required."],
-      enum: ["ART", "SCI", "COM"],
+      enum: Object.values(DEPARTMENT_CODES),
       uppercase: true,
       trim: true,
     },
@@ -29,6 +35,14 @@ const departmentSchema = new mongoose.Schema(
   },
 );
 
+departmentSchema.pre("validate", function () {
+  if (this.name && this.code && DEPARTMENT_CODES[this.name] !== this.code) {
+    this.invalidate(
+      "code",
+      `The code for ${this.name} must be ${DEPARTMENT_CODES[this.name]}.`,
+    );
+  }
+});
 departmentSchema.index(
   { name: 1 },
   {
@@ -47,3 +61,4 @@ const Department =
 
 module.exports = Department;
 module.exports.DEPARTMENTS = DEPARTMENTS;
+module.exports.DEPARTMENT_CODES = DEPARTMENT_CODES;

@@ -1,4 +1,5 @@
 const mongoose = require("mongoose");
+const { PERMISSION_SET } = require("../constants/permissions");
 
 const adminSchema = new mongoose.Schema(
   {
@@ -32,9 +33,19 @@ const adminSchema = new mongoose.Schema(
       type: [
         {
           type: String,
+          enum: {
+            values: [...PERMISSION_SET],
+            message: "Invalid permission: {VALUE}",
+          },
         },
       ],
       default: [],
+      validate: {
+        validator: (permissions) =>
+          Array.isArray(permissions) &&
+          permissions.length === new Set(permissions).size,
+        message: "Duplicate permissions are not allowed.",
+      },
     },
 
     tokenVersion: {

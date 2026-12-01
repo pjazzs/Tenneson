@@ -1008,6 +1008,56 @@ describe("TEACHER ASSIGNMENT API", () => {
       expect(responsibility.assignmentHistory).toHaveLength(0);
     });
 
+    test("blocks reassignment after a subject result has been approved", async () => {
+      const firstAssignment = await createAssignment();
+
+      const designationResponse = await designateResultTeacher({
+        teacherAssignment: firstAssignment._id,
+      });
+
+      expect(designationResponse.statusCode).toBe(200);
+
+      const responsibilityId = designationResponse.body.responsibility._id;
+
+      await SubjectResultSubmission.create({
+        allocation: mathematicsAllocation._id,
+        academicSession: session._id,
+        term: "first",
+        responsibility: responsibilityId,
+        studentResults: [],
+        status: "approved",
+        createdByTeacher: teacher._id,
+        updatedByTeacher: teacher._id,
+        submittedByTeacher: teacher._id,
+        submittedAt: new Date(),
+        approvedBy: admin._id,
+        approvedAt: new Date(),
+      });
+
+      const secondAssignment = await createAssignment({
+        teacher: secondTeacher._id,
+      });
+
+      const response = await designateResultTeacher({
+        teacherAssignment: secondAssignment._id,
+        reason: "Attempted reassignment after approval",
+      });
+
+      expect(response.statusCode).toBe(409);
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toMatch(/submitted or approved/i);
+
+      const responsibility =
+        await SubjectResultResponsibility.findById(responsibilityId);
+
+      expect(responsibility.teacherAssignment.toString()).toBe(
+        firstAssignment._id.toString(),
+      );
+
+      expect(responsibility.writeVersion).toBe(0);
+      expect(responsibility.assignmentHistory).toHaveLength(0);
+    });
+
     test("allows separate responsibilities for different terms", async () => {
       const assignment = await createAssignment();
 

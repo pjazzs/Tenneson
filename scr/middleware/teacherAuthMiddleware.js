@@ -102,9 +102,22 @@ const requireTeacher = async (req, res, next) => {
 
     next();
   } catch (error) {
-    return res.status(401).json({
+    if (
+      error instanceof jwt.JsonWebTokenError ||
+      error instanceof jwt.TokenExpiredError ||
+      error instanceof jwt.NotBeforeError
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid or expired teacher authentication token.",
+      });
+    }
+
+    console.error("Teacher authentication middleware error:", error.message);
+
+    return res.status(500).json({
       success: false,
-      message: "Invalid or expired teacher authentication token.",
+      message: "An unexpected error occurred. Please try again.",
     });
   }
 };

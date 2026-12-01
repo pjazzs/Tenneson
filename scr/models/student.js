@@ -196,15 +196,13 @@ const studentSchema = new mongoose.Schema(
  * registered active student having the same details.
  */
 studentSchema.index(
-  {
-    firstName: 1,
-    lastName: 1,
-    dateOfBirth: 1,
-  },
+  { firstName: 1, lastName: 1, dateOfBirth: 1 },
   {
     unique: true,
-    partialFilterExpression: {
-      isActive: true,
+    partialFilterExpression: { isActive: true },
+    collation: {
+      locale: "en",
+      strength: 2,
     },
   },
 );

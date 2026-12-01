@@ -12,18 +12,20 @@ exports.getSubjects = asyncHandler(async (req, res) => {
 
   const filter = {};
 
-  if (active === "true") {
-    filter.isActive = true;
-  }
+  if (active !== undefined) {
+    if (active !== "true" && active !== "false") {
+      return res.status(400).json({
+        success: false,
+        message: "The active filter must be true or false.",
+      });
+    }
 
-  if (active === "false") {
-    filter.isActive = false;
+    filter.isActive = active === "true";
   }
 
   const subjects = await Subject.find(filter)
-    .sort({
-      name: 1,
-    })
+    .select("_id name code isActive createdAt updatedAt")
+    .sort({ name: 1 })
     .lean();
 
   return res.status(200).json({
@@ -40,10 +42,6 @@ exports.getSubjects = asyncHandler(async (req, res) => {
 exports.getSubject = asyncHandler(async (req, res) => {
   const { id } = req.params;
 
-  // ===============================
-  // Validate Subject ID
-  // ===============================
-
   if (!mongoose.Types.ObjectId.isValid(id)) {
     return res.status(400).json({
       success: false,
@@ -51,11 +49,9 @@ exports.getSubject = asyncHandler(async (req, res) => {
     });
   }
 
-  // ===============================
-  // Find Subject
-  // ===============================
-
-  const subject = await Subject.findById(id).lean();
+  const subject = await Subject.findById(id)
+    .select("_id name code isActive createdAt updatedAt")
+    .lean();
 
   if (!subject) {
     return res.status(404).json({

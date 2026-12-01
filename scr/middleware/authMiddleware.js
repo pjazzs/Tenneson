@@ -13,36 +13,15 @@ exports.protect = async (req, res, next) => {
     }
 
     if (!token) {
-      console.log("[AUTH DEBUG] No token provided");
-
       return res.status(401).json({
         success: false,
         message: "Access denied. No token provided.",
       });
     }
 
-    console.log("[AUTH DEBUG] Token received");
-
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
 
-    console.log("[AUTH DEBUG] Decoded token:", {
-      id: decoded.id,
-      type: decoded.type,
-      tokenVersion: decoded.tokenVersion,
-    });
-
-    if (decoded.type !== "admin") {
-      console.log("[AUTH DEBUG] Invalid token type:", decoded.type);
-
-      return res.status(401).json({
-        success: false,
-        message: "Invalid admin authentication token.",
-      });
-    }
-
-    if (!decoded.id) {
-      console.log("[AUTH DEBUG] Token has no admin ID");
-
+    if (decoded.type !== "admin" || !decoded.id) {
       return res.status(401).json({
         success: false,
         message: "Invalid admin authentication token.",
@@ -51,14 +30,7 @@ exports.protect = async (req, res, next) => {
 
     const admin = await Admin.findById(decoded.id).select("-password");
 
-    console.log("[AUTH DEBUG] Admin lookup:", {
-      found: !!admin,
-      adminId: decoded.id,
-    });
-
     if (!admin) {
-      console.log("[AUTH DEBUG] Admin no longer exists");
-
       return res.status(401).json({
         success: false,
         message: "Admin no longer exists.",
@@ -66,8 +38,6 @@ exports.protect = async (req, res, next) => {
     }
 
     if (!admin.isActive) {
-      console.log("[AUTH DEBUG] Admin account is inactive");
-
       return res.status(401).json({
         success: false,
         message: "Admin account is inactive.",
@@ -77,14 +47,7 @@ exports.protect = async (req, res, next) => {
     const currentTokenVersion = admin.tokenVersion || 0;
     const tokenVersion = decoded.tokenVersion ?? 0;
 
-    console.log("[AUTH DEBUG] Token versions:", {
-      tokenVersion,
-      currentTokenVersion,
-    });
-
     if (tokenVersion !== currentTokenVersion) {
-      console.log("[AUTH DEBUG] Token version mismatch");
-
       return res.status(401).json({
         success: false,
         message: "Admin authentication token is no longer valid.",
@@ -93,20 +56,26 @@ exports.protect = async (req, res, next) => {
 
     req.admin = admin;
 
-    console.log("[AUTH DEBUG] Authentication successful:", {
-      id: admin._id.toString(),
-      email: admin.email,
-      role: admin.role,
-      permissions: admin.permissions,
-    });
-
-    next();
+    return next();
   } catch (error) {
-    console.error("[AUTH DEBUG] Authentication error:", error);
+    // Invalid, expired, or not-yet-valid JWTs are authentication failures.
+    if (
+      error instanceof jwt.JsonWebTokenError ||
+      error instanceof jwt.TokenExpiredError ||
+      error instanceof jwt.NotBeforeError
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid or expired token.",
+      });
+    }
 
-    return res.status(401).json({
+    // Unexpected errors, such as database failures, are server errors.
+    console.error("Admin authentication middleware error:", error);
+
+    return res.status(500).json({
       success: false,
-      message: "Invalid or expired token.",
+      message: "An unexpected error occurred. Please try again.",
     });
   }
 };

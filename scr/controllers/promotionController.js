@@ -211,9 +211,9 @@ exports.applyPromotion = asyncHandler(async (req, res) => {
 
       student = await Student.findById(result.student).session(mongoSession);
 
-      if (!student) {
+      if (!student || student.isActive === false) {
         throw createHttpError(
-          "Student associated with this result was not found.",
+          "Student associated with this result was not found or is inactive.",
           404,
         );
       }

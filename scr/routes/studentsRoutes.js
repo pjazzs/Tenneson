@@ -72,15 +72,26 @@ router.get(
 |--------------------------------------------------------------------------
 */
 
-router.get("/students/dashboard", protect, dashboard);
+router.get(
+  "/students/dashboard",
+  protect,
+  authorizePermission("students.view"),
+  dashboard,
+);
 
 router.get(
   "/students/analytics/monthly",
   protect,
+  authorizePermission("students.view"),
   monthlyRegistrationAnalytics,
 );
 
-router.get("/students/analytics/classes", protect, classAnalytics);
+router.get(
+  "/students/analytics/classes",
+  protect,
+  authorizePermission("students.view"),
+  classAnalytics,
+);
 
 /*
 |--------------------------------------------------------------------------
@@ -121,7 +132,11 @@ router.get(
 |
 */
 
-router.get("/students/qrcode/verify/:identifier", verifyStudentQrcode);
+router.get(
+  "/students/qrcode/verify/:identifier",
+  verifyLimiter,
+  verifyStudentQrcode,
+);
 
 router.get("/students/verify/:studentId", verifyLimiter, verifyStudent);
 
@@ -265,7 +280,12 @@ router.patch(
 |--------------------------------------------------------------------------
 */
 
-router.get("/students/:id/qrcode", protect, generateStudentQRCode);
+router.get(
+  "/students/:id/qrcode",
+  protect,
+  authorizePermission("students.view"),
+  generateStudentQRCode,
+);
 
 /*
 |--------------------------------------------------------------------------
