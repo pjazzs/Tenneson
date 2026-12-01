@@ -580,7 +580,12 @@ exports.updateTeacherStatus = asyncHandler(async (req, res) => {
 exports.resetTeacherPassword = asyncHandler(async (req, res) => {
   if (!validateTeacherId(req.params.id, res)) return;
 
-  if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+  if (
+    req.body !== undefined &&
+    (req.body === null ||
+      typeof req.body !== "object" ||
+      Array.isArray(req.body))
+  ) {
     return res.status(400).json({
       success: false,
       message: "A valid request body is required.",

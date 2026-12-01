@@ -737,6 +737,31 @@ describe("TEACHER MANAGEMENT API", () => {
   */
 
   describe("PATCH /api/v1/teachers/:id/reset-password", () => {
+    test("resets password successfully without a request body", async () => {
+      const teacher = await createTeacher({
+        mustChangePassword: false,
+      });
+
+      const response = await request(app)
+        .patch(`/api/v1/teachers/${teacher._id}/reset-password`)
+        .set(auth());
+
+      expect(response.statusCode).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.credentials.temporaryPassword).toBeTruthy();
+      expect(response.body.credentials.mustChangePassword).toBe(true);
+
+      const savedTeacher = await Teacher.findById(teacher._id).select(
+        "+password",
+      );
+
+      expect(savedTeacher.mustChangePassword).toBe(true);
+      expect(
+        await savedTeacher.comparePassword(
+          response.body.credentials.temporaryPassword,
+        ),
+      ).toBe(true);
+    });
     test("resets password and requires a password change", async () => {
       const teacher = await createTeacher({
         mustChangePassword: false,
