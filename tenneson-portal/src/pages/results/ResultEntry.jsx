@@ -24,6 +24,8 @@ import {
   getResults,
   getResultCorrection,
   updateResultCorrection,
+  getResultCompilationPreview,
+  compileStudentResult,
 } from "../../api/resultApi";
 import calculateResultGrade from "../../utils/resultGrade";
 
@@ -767,149 +769,256 @@ const ResultEntry = () => {
   | with an empty form. If no result exists, prepare a new entry.
   */
 
-  const handleContinueToScores = async () => {
-    setError("");
-    setSuccessMessage("");
+ const handleContinueToScores = async () => {
+  setError("");
+  setSuccessMessage("");
 
-    if (!academicSessionId) {
-      setError("Please select an academic session.");
-      return;
-    }
+  if (!academicSessionId) {
+    setError("Please select an academic session.");
+    return;
+  }
 
-    if (!term) {
-      setError("Please select a term.");
-      return;
-    }
+  if (!term) {
+    setError("Please select a term.");
+    return;
+  }
 
-    if (!selectedStudent) {
-      setError("Please select a student.");
-      return;
-    }
+  if (!selectedStudent) {
+    setError("Please select a student.");
+    return;
+  }
 
-    if (!correctionRevisionId && selectedSubjectIds.length === 0) {
-      setError("Please select at least one subject.");
-      return;
-    }
+  if (!selectedSession) {
+    setError("Academic session information could not be found.");
+    return;
+  }
 
-    if (!selectedSession) {
-      setError("Academic session information could not be found.");
-      return;
-    }
+  if (subjectsLoading) {
+    setError("Subjects are still loading. Please try again shortly.");
+    return;
+  }
 
-    try {
-      setRetrievingResult(true);
+  try {
+    setRetrievingResult(true);
 
-      // A correction must load its proposed data, never the published result.
-      if (correctionRevisionId) {
-        if (!correctionData?.proposedData) {
-          throw new Error("Correction details are not available yet.");
-        }
+    /*
+    |--------------------------------------------------------------------------
+    | Correction Mode
+    |--------------------------------------------------------------------------
+    */
 
-        const proposedData = correctionData.proposedData;
-        const proposedSessionId = getReferenceId(
-          proposedData.academicSessionId ?? correctionData.academicSession,
-        );
-
-        if (proposedSessionId !== String(selectedSession._id)) {
-          throw new Error(
-            "The correction session does not match the selected academic session.",
-          );
-        }
-
-        if (
-          String(proposedData.term).toLowerCase() !== String(term).toLowerCase()
-        ) {
-          throw new Error(
-            "The correction term does not match the selected term.",
-          );
-        }
-
-        if (subjectsLoading) {
-          throw new Error(
-            "Subjects are still loading. Please try again shortly.",
-          );
-        }
-
-        restoreExistingResult({ ...proposedData, _id: "" });
-        setExistingResultId("");
-        setSuccessMessage(
-          `Correction revision #${correctionData.revisionNumber} loaded. You are editing a separate correction draft.`,
-        );
-        setCurrentStep("scores");
-        return;
+    if (correctionRevisionId) {
+      if (!correctionData?.proposedData) {
+        throw new Error("Correction details are not available yet.");
       }
 
-      const existingSummary = await findExistingResult();
+      const proposedData = correctionData.proposedData;
 
-      if (existingSummary?._id) {
-        // Retrieve the full result rather than relying on a search summary.
-        const retrievedResponse = await getResult(existingSummary._id);
-        const retrievedResult = unwrapResult(retrievedResponse);
+      const proposedSessionId = getReferenceId(
+        proposedData.academicSessionId ?? correctionData.academicSession,
+      );
 
-        if (!retrievedResult?._id) {
-          throw new Error(
-            "The existing result was found, but its details could not be retrieved.",
-          );
-        }
-
-        // Verify the retrieved record again before restoring it.
-        if (
-          !resultMatchesStudent(retrievedResult, selectedStudent) ||
-          !resultMatchesSession(retrievedResult, selectedSession._id) ||
-          !resultMatchesTerm(retrievedResult, term)
-        ) {
-          throw new Error(
-            "The retrieved result does not match the selected student, session, and term.",
-          );
-        }
-
-        restoreExistingResult(retrievedResult);
-
-        setSuccessMessage(
-          "Existing result retrieved successfully. You can review or edit the saved details.",
+      if (proposedSessionId !== String(selectedSession._id)) {
+        throw new Error(
+          "The correction session does not match the selected academic session.",
         );
-      } else {
-        // No matching result exists, so prepare a fresh entry.
-        setExistingResultId("");
-
-        const entries = selectedSubjects.map((subject) => ({
-          subjectId: subject._id,
-          subjectName: subject.name,
-          subjectCode: subject.code || "",
-          offered: true,
-          ca1: "",
-          ca2: "",
-          exam: "",
-          total: 0,
-          grade: "",
-          remark: "",
-          teacherComment: "",
-        }));
-
-        setScoreEntries(entries);
-        setAttendance(getEmptyAttendance());
-        setAffectiveDomain(getEmptyAffectiveDomain());
-        setPsychomotorDomain(getEmptyPsychomotorDomain());
-        setConduct("");
-        setSports([]);
-        setClubs([]);
-        setSpecialReport("");
-        setComments(getEmptyComments());
       }
+
+      if (
+        String(proposedData.term).toLowerCase() !==
+        String(term).toLowerCase()
+      ) {
+        throw new Error(
+          "The correction term does not match the selected term.",
+        );
+      }
+
+      restoreExistingResult({
+        ...proposedData,
+        _id: "",
+      });
+
+      setExistingResultId("");
+
+      setSuccessMessage(
+        `Correction revision #${correctionData.revisionNumber} loaded. You are editing a separate correction draft.`,
+      );
 
       setCurrentStep("scores");
-    } catch (error) {
-      console.error("Failed to retrieve existing result:", error);
-
-      setError(
-        error.response?.data?.message ||
-          error.message ||
-          "Failed to retrieve the existing result. Please try again.",
-      );
-    } finally {
-      setRetrievingResult(false);
+      return;
     }
-  };
+
+    /*
+    |--------------------------------------------------------------------------
+    | Check For An Existing Official Result
+    |--------------------------------------------------------------------------
+    */
+
+    const existingSummary = await findExistingResult();
+
+    if (existingSummary?._id) {
+      const retrievedResponse = await getResult(existingSummary._id);
+      const retrievedResult = unwrapResult(retrievedResponse);
+
+      if (!retrievedResult?._id) {
+        throw new Error(
+          "The existing result was found, but its details could not be retrieved.",
+        );
+      }
+
+      if (
+        !resultMatchesStudent(retrievedResult, selectedStudent) ||
+        !resultMatchesSession(retrievedResult, selectedSession._id) ||
+        !resultMatchesTerm(retrievedResult, term)
+      ) {
+        throw new Error(
+          "The retrieved result does not match the selected student, session, and term.",
+        );
+      }
+
+      restoreExistingResult(retrievedResult);
+
+      setSuccessMessage(
+        "Existing result retrieved successfully. You can review or edit the saved details.",
+      );
+
+      setCurrentStep("scores");
+      return;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Retrieve Compilation Preview
+    |--------------------------------------------------------------------------
+    */
+
+    const preview = await getResultCompilationPreview({
+      studentId: selectedStudent.studentId,
+      academicSessionId: selectedSession._id,
+      term,
+    });
+
+    /*
+     * The preview may detect a result that was created after
+     * the initial existing-result search.
+     */
+
+    if (preview?.existingResult?._id) {
+      const retrievedResponse = await getResult(
+        preview.existingResult._id,
+      );
+
+      const retrievedResult = unwrapResult(retrievedResponse);
+
+      if (
+        !retrievedResult?._id ||
+        !resultMatchesStudent(retrievedResult, selectedStudent) ||
+        !resultMatchesSession(retrievedResult, selectedSession._id) ||
+        !resultMatchesTerm(retrievedResult, term)
+      ) {
+        throw new Error(
+          "An existing result was detected, but its identity could not be verified.",
+        );
+      }
+
+      restoreExistingResult(retrievedResult);
+
+      setSuccessMessage(
+        "An existing result was retrieved successfully.",
+      );
+
+      setCurrentStep("scores");
+      return;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Validate Compilation Completeness
+    |--------------------------------------------------------------------------
+    */
+
+    const compilation = preview?.compilation;
+
+    if (!compilation || !Array.isArray(compilation.subjects)) {
+      throw new Error(
+        "The result compilation preview returned an invalid response.",
+      );
+    }
+
+    if (!compilation.isComplete) {
+      const outstandingSubjects = compilation.subjects
+        .filter((subject) => subject.status !== "approved")
+        .map((subject) => {
+          const status = String(subject.status || "pending")
+            .replace(/_/g, " ");
+
+          return `${subject.subjectName} (${status})`;
+        });
+
+      const outstandingMessage =
+        outstandingSubjects.length > 0
+          ? outstandingSubjects.join(", ")
+          : "The required subject submissions are not complete.";
+
+      throw new Error(
+        `This student's result cannot be compiled yet. Outstanding subjects: ${outstandingMessage}.`,
+      );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Compile Official Draft From Approved Submissions
+    |--------------------------------------------------------------------------
+    |
+    | The backend retrieves the approved scores directly from the database.
+    | No browser-supplied subject scores are sent.
+    */
+
+    const compilationResponse = await compileStudentResult({
+      studentId: selectedStudent.studentId,
+      academicSessionId: selectedSession._id,
+      term,
+    });
+
+    const compiledResult = unwrapResult(compilationResponse);
+
+    if (!compiledResult?._id) {
+      throw new Error(
+        "The result compilation completed without returning a valid result record.",
+      );
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Restore Compiled Result
+    |--------------------------------------------------------------------------
+    */
+
+    restoreExistingResult(compiledResult);
+
+    setSuccessMessage(
+      compilationResponse?.message ||
+        "Approved subject submissions retrieved and compiled successfully. You can now complete the remaining result details.",
+    );
+
+    setCurrentStep("scores");
+  } catch (error) {
+    console.error(
+      "Failed to retrieve or compile result:",
+      error.response?.data || error.message,
+    );
+
+    setSuccessMessage("");
+
+    setError(
+      error.response?.data?.message ||
+        error.message ||
+        "Failed to retrieve or compile the student's result.",
+    );
+  } finally {
+    setRetrievingResult(false);
+  }
+};
 
   /*
   |--------------------------------------------------------------------------
@@ -1913,8 +2022,9 @@ const ResultEntry = () => {
                 <h2 className="text-lg font-semibold">Subjects</h2>
 
                 <p className="mt-1 text-sm text-slate-400">
-                  Select the subjects the student is offering.
-                </p>
+  The student's required subjects will be retrieved automatically
+  from approved teacher submissions. Manual selection is not required.
+</p>
               </div>
 
               <div className="rounded-full bg-blue-500/10 px-3 py-1.5 text-xs font-medium text-blue-400">
