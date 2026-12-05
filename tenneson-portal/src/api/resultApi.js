@@ -13,6 +13,31 @@ export const getResults = async (params = {}) => {
 
 /*
 |--------------------------------------------------------------------------
+| Result Compilation Preview
+|--------------------------------------------------------------------------
+*/
+
+export const getResultCompilationPreview = async (params = {}) => {
+  const response = await api.get("/results/compilation-preview", {
+    params,
+  });
+
+  return response.data;
+};
+
+/*
+|--------------------------------------------------------------------------
+| Compile Result From Approved Subject Submissions
+|--------------------------------------------------------------------------
+*/
+
+export const compileStudentResult = async (payload) => {
+  const response = await api.post("/results/compile", payload);
+
+  return response.data;
+};
+/*
+|--------------------------------------------------------------------------
 | Get Single Result
 |--------------------------------------------------------------------------
 */
