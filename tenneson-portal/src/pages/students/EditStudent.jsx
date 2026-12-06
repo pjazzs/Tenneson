@@ -19,6 +19,7 @@ function EditStudent() {
     otherName: "",
     gender: "",
     dateOfBirth: "",
+    admissionYear: "",
     currentClass: "",
     session: "",
     parentName: "",
@@ -71,6 +72,9 @@ function EditStudent() {
           dateOfBirth: student.dateOfBirth
             ? student.dateOfBirth.split("T")[0]
             : "",
+          admissionYear: student.admissionYear
+  ? String(student.admissionYear)
+  : "",
           currentClass: student.currentClass || "",
           session: student.session || "",
           parentName: student.parentName || "",
@@ -274,6 +278,25 @@ function EditStudent() {
           onChange={handleChange}
           className={inputStyle}
         />
+
+        <div>
+  <label className="block text-sm text-gray-300 mb-2">
+    Admission Year
+  </label>
+
+  <input
+    type="number"
+    name="admissionYear"
+    value={formData.admissionYear}
+    onChange={handleChange}
+    min="1900"
+    max="2100"
+    step="1"
+    placeholder="e.g. 2025"
+    className={inputStyle}
+    required
+  />
+</div>
 
         <select
           name="currentClass"
