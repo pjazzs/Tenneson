@@ -660,18 +660,19 @@ exports.updateStudent = asyncHandler(async (req, res) => {
    * Only these fields are allowed to be updated
    * through the student update endpoint.
    */
-  const allowedFields = [
-    "firstName",
-    "lastName",
-    "otherName",
-    "gender",
-    "dateOfBirth",
-    "currentClass",
-    "session",
-    "parentName",
-    "parentPhone",
-    "department",
-  ];
+const allowedFields = [
+  "firstName",
+  "lastName",
+  "otherName",
+  "gender",
+  "dateOfBirth",
+  "admissionYear",
+  "currentClass",
+  "session",
+  "parentName",
+  "parentPhone",
+  "department",
+];
 
   const updateData = {};
 
